@@ -1,3 +1,4 @@
+import http.client
 import json
 import os
 import stat
@@ -9,7 +10,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-from solix2nut.api_server import create_server
+from solix2nut.api_server import SETTINGS_COOKIE_NAME, create_server
 from solix2nut.config import (
     Config,
     apply_encrypted_credentials,
@@ -506,6 +507,199 @@ class LifecycleTest(unittest.TestCase):
 
     def test_event_line_never_empty(self):
         self.assertIsNone(build_event_line("online", {}, 1.0))
+
+
+def _raw_request(base, method, path, token=None, cookie=None, body=None,
+                 form=False, headers=None):
+    """Full-control request: no redirect following, headers visible."""
+    target = urllib.parse.urlparse(base)
+    conn = http.client.HTTPConnection(target.hostname, target.port, timeout=5)
+    hdrs = dict(headers or {})
+    if token:
+        hdrs["Authorization"] = "Bearer " + token
+    if cookie:
+        hdrs["Cookie"] = cookie
+    data = None
+    if body is not None:
+        if form:
+            data = urllib.parse.urlencode(body).encode()
+            hdrs["Content-Type"] = "application/x-www-form-urlencoded"
+        else:
+            data = json.dumps(body).encode()
+            hdrs["Content-Type"] = "application/json"
+    conn.request(method, path, body=data, headers=hdrs)
+    resp = conn.getresponse()
+    payload = resp.read().decode()
+    out = {key.lower(): value for key, value in resp.getheaders()}
+    status = resp.status
+    conn.close()
+    return status, payload, out
+
+
+def _cookie_header(set_cookie):
+    return set_cookie.split(";", 1)[0].strip()
+
+
+class BrowserAuthTest(unittest.TestCase):
+    def _make_server(self, env_lines, ui_enabled=True):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        env_path = _write_env(self.tmp.name, env_lines)
+        store_path = os.path.join(self.tmp.name, "data", "credentials.enc")
+        config = Config(
+            api_token=TOKEN,
+            settings_ui_enabled=ui_enabled,
+            decryption_key="",
+            credentials_store_file=store_path,
+            settings_env_file=env_path)
+        self.lifecycle = FakeLifecycle()
+        self.exit_event = threading.Event()
+        self.exit_calls = []
+
+        def _exit():
+            self.exit_calls.append(True)
+            self.exit_event.set()
+
+        store = InfluxDBStore(Config())
+        service = SettingsService(config, env_file_path=env_path,
+                                  store_path=store_path)
+        httpd = create_server(config, store, PollerState(), "127.0.0.1", 0,
+                              settings_service=service,
+                              lifecycle=self.lifecycle,
+                              exit_func=_exit)
+        thread = threading.Thread(target=httpd.serve_forever, daemon=True)
+        thread.start()
+        self.addCleanup(httpd.shutdown)
+        self.addCleanup(httpd.server_close)
+        return httpd, "http://127.0.0.1:{}".format(httpd.server_address[1])
+
+    def _login_cookie(self, base):
+        status, _, headers = _raw_request(
+            base, "POST", "/settings/auth", body={"api_token": TOKEN}, form=True)
+        self.assertEqual(status, 303)
+        self.assertEqual(headers.get("location"), "/settings")
+        cookie = _cookie_header(headers["set-cookie"])
+        self.assertTrue(cookie.startswith(SETTINGS_COOKIE_NAME + "="))
+        return cookie
+
+    def test_browser_get_settings_shows_token_form(self):
+        _, base = self._make_server(["SETTINGS_UI=true\n"])
+        status, body, headers = _raw_request(
+            base, "GET", "/settings", headers={"Accept": "text/html"})
+        self.assertEqual(status, 200)
+        self.assertIn("text/html", headers["content-type"])
+        self.assertIn('action="/settings/auth"', body)
+        self.assertIn('name="api_token"', body)
+        self.assertIn('type="password"', body)
+        self.assertNotIn("ANKER_EMAIL", body)
+        self.assertNotIn(TOKEN, body)
+        self.assertNotIn('"error"', body)
+
+    def test_api_get_settings_without_credentials_stays_json_401(self):
+        _, base = self._make_server(["SETTINGS_UI=true\n"])
+        status, body, _ = _raw_request(base, "GET", "/settings")
+        self.assertEqual(status, 401)
+        self.assertEqual(json.loads(body), {"error": "unauthorized"})
+        status, body, _ = _raw_request(
+            base, "GET", "/settings", headers={"Accept": "application/json"})
+        self.assertEqual(status, 401)
+        self.assertEqual(json.loads(body), {"error": "unauthorized"})
+
+    def test_wrong_credentials_presented_stay_json_401(self):
+        _, base = self._make_server(["SETTINGS_UI=true\n"])
+        html = {"Accept": "text/html"}
+        status, body, _ = _raw_request(base, "GET", "/settings",
+                                       token="wrong-token", headers=html)
+        self.assertEqual(status, 401)
+        self.assertEqual(json.loads(body), {"error": "unauthorized"})
+        status, body, _ = _raw_request(
+            base, "GET", "/settings",
+            cookie=SETTINGS_COOKIE_NAME + "=wrong-value", headers=html)
+        self.assertEqual(status, 401)
+        self.assertEqual(json.loads(body), {"error": "unauthorized"})
+
+    def test_auth_wrong_token_rerenders_form_without_cookie(self):
+        _, base = self._make_server(["SETTINGS_UI=true\n"])
+        status, body, headers = _raw_request(
+            base, "POST", "/settings/auth",
+            body={"api_token": "wrong-token"}, form=True)
+        self.assertEqual(status, 401)
+        self.assertIn("Token not accepted", body)
+        self.assertIn('action="/settings/auth"', body)
+        self.assertNotIn("set-cookie", headers)
+        self.assertNotIn("wrong-token", body)
+
+    def test_auth_correct_token_sets_cookie_and_redirects(self):
+        _, base = self._make_server(["SETTINGS_UI=true\n"])
+        status, body, headers = _raw_request(
+            base, "POST", "/settings/auth",
+            body={"api_token": TOKEN}, form=True)
+        self.assertEqual(status, 303)
+        self.assertEqual(headers.get("location"), "/settings")
+        set_cookie = headers["set-cookie"]
+        self.assertIn("HttpOnly", set_cookie)
+        self.assertIn("Secure", set_cookie)
+        self.assertIn("SameSite=Lax", set_cookie)
+        self.assertIn("Path=/", set_cookie)
+        self.assertNotIn(TOKEN, body)
+        self.assertNotIn(TOKEN, headers.get("location", ""))
+        cookie = _cookie_header(set_cookie)
+        status, body, _ = _raw_request(base, "GET", "/settings", cookie=cookie)
+        self.assertEqual(status, 200)
+        self.assertIn("Anker email", body)
+        status, body, _ = _raw_request(base, "GET", "/settings/status",
+                                       cookie=cookie)
+        self.assertEqual(status, 200)
+        self.assertTrue(json.loads(body)["settings_ui_enabled"])
+
+    def test_auth_accepts_json_body_with_token_field(self):
+        _, base = self._make_server(["SETTINGS_UI=true\n"])
+        status, _, headers = _raw_request(
+            base, "POST", "/settings/auth", body={"token": TOKEN})
+        self.assertEqual(status, 303)
+        self.assertIn("set-cookie", headers)
+
+    def test_auth_gate_off_404s(self):
+        _, base = self._make_server(["SETTINGS_UI=false\n"], ui_enabled=False)
+        status, _, _ = _raw_request(
+            base, "POST", "/settings/auth",
+            body={"api_token": TOKEN}, form=True)
+        self.assertEqual(status, 404)
+
+    def test_failed_auth_logs_no_token(self):
+        _, base = self._make_server(["SETTINGS_UI=true\n"])
+        with self.assertLogs("solix2nut.api_server", level="WARNING") as logs:
+            _raw_request(base, "POST", "/settings/auth",
+                         body={"api_token": "wrong-token"}, form=True)
+        self.assertTrue(any("settings auth failed" in m for m in logs.output))
+        self.assertNotIn("wrong-token", "\n".join(logs.output))
+
+    def test_cookie_rejected_on_api_and_mcp(self):
+        _, base = self._make_server(["SETTINGS_UI=true\n"])
+        cookie = self._login_cookie(base)
+        for method, path, body in (
+                ("GET", "/health", None),
+                ("GET", "/api/v1/latest", None),
+                ("POST", "/mcp", {"jsonrpc": "2.0", "id": 1,
+                                  "method": "tools/list", "params": {}})):
+            status, _, _ = _raw_request(base, method, path, cookie=cookie,
+                                        body=body)
+            self.assertEqual(status, 401, (method, path))
+
+    def test_cookie_save_and_restart_from_settings_forms(self):
+        _, base = self._make_server(["SETTINGS_UI=true\n"])
+        cookie = self._login_cookie(base)
+        status, body, _ = _raw_request(base, "POST", "/settings", cookie=cookie,
+                                       body=dict(FAKES), form=True)
+        self.assertEqual(status, 200)
+        self.assertIn("Restart required", body)
+        status, body, _ = _raw_request(
+            base, "POST", "/restart", cookie=cookie,
+            body={"confirm": "true", "reason": "credentials saved"}, form=True)
+        self.assertEqual(status, 200)
+        self.assertIn("Restarting", body)
+        self.assertEqual(self.lifecycle.restart_calls, ["credentials saved"])
+        self.assertTrue(self.exit_event.wait(timeout=2))
 
 
 if __name__ == "__main__":

@@ -21,3 +21,4 @@ one and update statuses — never silently rewrite an old ADR's decision.
 | [0013](0013-mcp-streamable-http-tailscale-serve.md) | MCP over Streamable HTTP + tailnet-only exposure via Tailscale Serve | 2026-12-13 | Accepted |
 | [0014](0014-settings-ui-encrypted-credentials.md) | Settings UI + encrypted credential store (Fernet, key in .env) | 2026-12-14 | Accepted |
 | [0015](0015-lifecycle-events.md) | Lifecycle events + restart endpoint | 2026-12-14 | Accepted |
+| [0016](0016-browser-settings-auth.md) | Browser token-entry flow for the settings UI (session cookie) | 2026-12-14 | Accepted |

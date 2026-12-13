@@ -58,10 +58,18 @@ the `.env` file and to the credential store file:
 
 ## Using the page
 
-1. Open `http://<api-host>:<api-port>/settings` sending the API
-   token as an `Authorization: Bearer <token>` header (the page has
-   no login form — the token is the auth; use `curl` to confirm, or
-   a browser setup that can set request headers).
+1. Open `http://<api-host>:<api-port>/settings` in a browser. With
+   no credentials it shows a token-entry form: enter the API token
+   from the `.env` file (`API_TOKEN`) once. A correct token sets a
+   session cookie (scoped to the settings routes only, `HttpOnly`,
+   `Secure`, `SameSite=Lax`, no expiry beyond the browser session)
+   and takes you to the form. The cookie only works over HTTPS
+   (Tailscale Serve) — over plain `http://` the browser will not
+   send a `Secure` cookie, so the token form will keep coming back.
+   API clients keep sending `Authorization: Bearer <token>`; the
+   cookie is never accepted on the read API or MCP routes, and
+   tokens are never accepted in the URL (`?token=` is not
+   supported — URLs get logged).
 2. Fill in the fields you want to set. Leave a field blank to keep
    its current value. There is no "clear" affordance: to replace a
    value, enter the new one.
@@ -162,7 +170,15 @@ migration.
 
 ## Security posture
 
-- Token auth on every settings route, same mechanism as the API.
+- Auth on the settings routes is the API token, as a Bearer header
+  or, for browsers only, a session cookie from the token-entry form
+  (`POST /settings/auth`, constant-time check, generic "not
+  accepted" message on failure, submitted values never logged).
+  The cookie holds the token itself, `HttpOnly`, `Secure`,
+  `SameSite=Lax`, `Path=/`, session-only — and is accepted ONLY on
+  the settings routes (`/settings`, `/settings/status`,
+  `/settings/disable`, `/restart`); the read API and MCP routes
+  take Bearer only, so a cookie presented there still gets `401`.
   No token → `401`, whether the UI is on or off. Auth is checked
   before the gate, so a disabled UI still answers `401` to
   unauthenticated requests and `404` to authenticated ones.
@@ -188,6 +204,10 @@ migration.
 |---|---|
 | Settings routes `404` with a valid token | `SETTINGS_UI` is not exactly `true` in the `.env` file the process reads. Set it and restart. |
 | Settings routes `401` | Missing/wrong API token. |
+| Browser shows the token form | Expected when signed out: enter the `API_TOKEN` from the `.env` file the process reads. |
+| Token form says "not accepted" | Wrong token (or none configured). Generic message by design; check `API_TOKEN`. |
+| Token form keeps coming back after a correct token | The session cookie is `Secure`: use the HTTPS (Tailscale Serve) URL, not plain `http://`. |
+| JSON `401` opening `/settings` in a browser | Credentials were presented but wrong, or the request was not a plain browser navigation. Clear the site's cookies and open the URL directly. |
 | Save fails | The process cannot write the `.env` file or the store file (Docker: missing `.env` bind mount or unwritable `data/` volume). Check paths/permissions; nothing is half-written (atomic writes). |
 | "Waiting for credentials" after a save + restart | Missing/wrong `DECRYPTION_KEY`, or the store file was not read fresh (check the store path and that the restart actually happened). Re-enter via the settings UI. |
 | Plaintext warning at startup | Plaintext credential vars are still in `.env`. Save once via the settings UI to migrate + blank them. |

@@ -213,3 +213,33 @@ class SettingsService:
                      "the public internet. See docs/settings-ui.md.</p>\n")
         parts.append("</body>\n</html>\n")
         return "".join(parts)
+
+
+def render_token_form(message=None):
+    """Token-entry page for unauthenticated browser requests.
+
+    Shown instead of a JSON 401 when a browser (HTML Accept, no
+    credentials presented) opens GET /settings. The submitted token
+    is never echoed back; stored values are never rendered.
+    """
+    parts = ["<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n",
+             "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n",
+             "<title>solix2nut settings</title>\n",
+             "<style>{}</style>\n</head>\n<body>\n".format(_STYLE),
+             "<h1>solix2nut settings</h1>\n",
+             "<p>Enter the API token from the .env file to continue. "
+             "The token is checked once and kept only as a session "
+             "cookie for this page; it is never shown again.</p>\n"]
+    if message:
+        parts.append("<div class=\"notice\">{}</div>\n".format(_escape(message)))
+    parts.append(
+        "<form method=\"post\" action=\"/settings/auth\">\n"
+        "<label>API token</label>\n"
+        "<input type=\"password\" name=\"api_token\" autocomplete=\"off\">\n"
+        "<button type=\"submit\">Continue</button>\n"
+        "</form>\n")
+    parts.append("<p class=\"hint\">Keep this page on localhost or "
+                 "tailnet-only (Tailscale Serve). Never expose it to "
+                 "the public internet. See docs/settings-ui.md.</p>\n")
+    parts.append("</body>\n</html>\n")
+    return "".join(parts)

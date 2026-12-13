@@ -16,6 +16,11 @@ Endpoints:
                            rejected and audited. See docs/actions.md.
   GET /settings            Settings UI page (ONE HTML page; gated by
                            SETTINGS_UI=true, token auth required).
+  POST /settings/auth      Browser token entry: trades the API token
+                           from a form body for a session cookie
+                           scoped to the settings routes. JSON API
+                           clients keep using Bearer; no ?token=
+                           support, ever.
   GET /settings/status     Presence-only settings status (JSON).
   POST /settings           Save credentials (encrypted store; gated).
   POST /settings/disable   Turn the settings UI off (confirm required).
@@ -38,11 +43,13 @@ import os
 import threading
 from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from urllib.parse import parse_qs, parse_qsl, urlparse
+from urllib.parse import parse_qs, parse_qsl, quote, unquote, urlparse
 
 from . import queries
 
 LOGGER = logging.getLogger(__name__)
+
+SETTINGS_COOKIE_NAME = "solix2nut_settings"
 
 
 def parse_window(value):
@@ -123,11 +130,13 @@ class ApiHandler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
-    def _send_html(self, status, page):
+    def _send_html(self, status, page, extra_headers=None):
         body = page.encode("utf-8")
         self.send_response(status)
         self.send_header("Content-Type", "text/html; charset=utf-8")
         self.send_header("Content-Length", str(len(body)))
+        for key, value in (extra_headers or {}).items():
+            self.send_header(key, value)
         self.end_headers()
         self.wfile.write(body)
 
@@ -173,20 +182,89 @@ class ApiHandler(BaseHTTPRequestHandler):
         return True
 
     def _authorized(self):
-        expected = self.server.api_token or ""
         auth = self.headers.get("Authorization", "")
         if not auth.startswith("Bearer "):
             return False
-        provided = auth[len("Bearer "):].strip()
+        return self._token_matches(auth[len("Bearer "):].strip())
+
+    def _token_matches(self, provided):
+        """Constant-time token check; an empty expected never matches."""
+        expected = self.server.api_token or ""
         if not expected or not provided:
             return False
         return hmac.compare_digest(provided, expected)
 
+    def _cookie_value(self):
+        raw = self.headers.get("Cookie", "") or ""
+        for part in raw.split(";"):
+            part = part.strip()
+            if part.startswith(SETTINGS_COOKIE_NAME + "="):
+                value = part[len(SETTINGS_COOKIE_NAME) + 1:].strip()
+                if len(value) >= 2 and value[0] == '"' and value[-1] == '"':
+                    value = value[1:-1]
+                return unquote(value)
+        return ""
+
+    def _cookie_authorized(self):
+        return self._token_matches(self._cookie_value())
+
+    def _settings_authorized(self):
+        """Bearer token OR session cookie. Settings routes only."""
+        return self._authorized() or self._cookie_authorized()
+
+    def _credentials_presented(self):
+        return bool(self.headers.get("Authorization", "")) or bool(
+            self._cookie_value())
+
+    def _wants_html(self):
+        return "text/html" in (self.headers.get("Accept", "") or "").lower()
+
+    def _settings_cookie_header(self):
+        # The token itself, as an HttpOnly Secure session cookie:
+        # only ever sent over HTTPS (tailnet Serve), only accepted
+        # on the settings routes, never on the read API or MCP.
+        return "{}={}; Path=/; HttpOnly; Secure; SameSite=Lax".format(
+            SETTINGS_COOKIE_NAME, quote(self.server.api_token or "", safe=""))
+
+    def _send_redirect(self, location, set_cookie=None):
+        self.send_response(303)
+        if set_cookie is not None:
+            self.send_header("Set-Cookie", set_cookie)
+        self.send_header("Location", location)
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+
     def do_GET(self):
+        parsed = urlparse(self.path)
+        if parsed.path == "/settings":
+            # Browser token-entry flow: an unauthenticated browser
+            # (HTML Accept, no credentials presented) gets the token
+            # form instead of a JSON 401. API clients keep JSON 401.
+            if self._settings_authorized():
+                if not self._settings_gate():
+                    return
+                self._send_html(200, self._settings_service().render_page())
+                return
+            if not self._settings_enabled():
+                self._send_json(401, {"error": "unauthorized"})
+                return
+            if self._credentials_presented() or not self._wants_html():
+                self._send_json(401, {"error": "unauthorized"})
+                return
+            from .settings_ui import render_token_form
+            self._send_html(200, render_token_form())
+            return
+        if parsed.path == "/settings/status":
+            if not self._settings_authorized():
+                self._send_json(401, {"error": "unauthorized"})
+                return
+            if not self._settings_gate():
+                return
+            self._send_json(200, self._settings_service().status_payload())
+            return
         if not self._authorized():
             self._send_json(401, {"error": "unauthorized"})
             return
-        parsed = urlparse(self.path)
         if parsed.path.rstrip("/") == "/mcp":
             self._send_json(405, {"error": "MCP over HTTP is POST only"})
             return
@@ -194,14 +272,6 @@ class ApiHandler(BaseHTTPRequestHandler):
         try:
             if parsed.path == "/":
                 self._send_text(200, "solix2nut ok\n")
-            elif parsed.path == "/settings":
-                if not self._settings_gate():
-                    return
-                self._send_html(200, self._settings_service().render_page())
-            elif parsed.path == "/settings/status":
-                if not self._settings_gate():
-                    return
-                self._send_json(200, self._settings_service().status_payload())
             elif parsed.path == "/health":
                 payload = queries.service_status(
                     self.server.store, self.server.state, self.server.config)
@@ -266,14 +336,46 @@ class ApiHandler(BaseHTTPRequestHandler):
                 return
             self._send_json(200, response)
             return
+        # Browser token entry: POST /settings/auth trades the API token
+        # in a form body for a session cookie scoped to the settings
+        # routes. Reachable without prior auth (that is the point),
+        # but only while the settings gate is on.
+        parsed = urlparse(self.path)
+        if parsed.path == "/settings/auth":
+            if not self._settings_gate():
+                return
+            try:
+                body, is_form = self._read_body()
+            except ValueError as exc:
+                self._send_json(400, {"error": str(exc)})
+                return
+            provided = body.get("api_token", body.get("token", ""))
+            if not isinstance(provided, str):
+                provided = ""
+            if self._token_matches(provided.strip()):
+                self._send_redirect("/settings",
+                                     set_cookie=self._settings_cookie_header())
+                return
+            LOGGER.warning("settings auth failed")
+            if is_form or self._wants_html():
+                from .settings_ui import render_token_form
+                self._send_html(401, render_token_form(
+                    "Token not accepted. Enter the API token from the .env file."))
+            else:
+                self._send_json(401, {"error": "unauthorized"})
+            return
         # Control endpoints ONLY: POST /api/v1/actions/<action>.
         # Token-authenticated, and additionally gated: the executor rejects
         # every attempt while the actions gate is off (audited). MCP has
         # no equivalent -- it stays read-only in both modes.
-        if not self._authorized():
+        if parsed.path in ("/settings", "/settings/status", "/settings/disable") or \
+                parsed.path.rstrip("/") == "/restart":
+            authorized = self._settings_authorized()
+        else:
+            authorized = self._authorized()
+        if not authorized:
             self._send_json(401, {"error": "unauthorized"})
             return
-        parsed = urlparse(self.path)
         # Settings UI routes (own explicit gate; re-read per request).
         if parsed.path in ("/settings", "/settings/status", "/settings/disable"):
             if not self._settings_gate():
@@ -352,7 +454,12 @@ class ApiHandler(BaseHTTPRequestHandler):
                     lifecycle.record_restart(reason)
                 except Exception:
                     LOGGER.warning("restart event failed")
-            self._send_json(200, {"restarting": True, "reason": reason})
+            if _is_form:
+                self._send_html(200, _off_page(
+                    "Restarting",
+                    "The app is restarting. Reload the settings page in a few seconds."))
+            else:
+                self._send_json(200, {"restarting": True, "reason": reason})
             exit_func = getattr(self.server, "exit_func", None) or (
                 lambda: os._exit(0))
             timer = threading.Timer(0.2, exit_func)
