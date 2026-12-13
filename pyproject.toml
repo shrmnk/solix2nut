@@ -1,0 +1,30 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "solix2nut"
+version = "0.1.0"
+description = "Read-only Anker SOLIX C1000 Gen 2 poller: subscribe-only MQTT stream to InfluxDB 2, with a read-only HTTP API and MCP server."
+readme = "README.md"
+license = "MIT"
+requires-python = ">=3.12"
+dependencies = [
+    # NOTE: anker-solix-api is NOT on PyPI (upstream states no PyPI release
+    # is planned). Pin the exact git tag v3.9.2; never pin main.
+    "anker-solix-api @ git+https://github.com/thomluther/anker-solix-api.git@v3.9.2",
+    "aiohttp>=3.14.3",
+    "aiofiles>=25.1.0",
+    "cryptography>=50.0.0",
+    "paho-mqtt>=2.1.0",
+    "python-dotenv>=1.2.1",
+]
+
+[project.scripts]
+solix2nut = "solix2nut.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+"*" = ["py.typed"]

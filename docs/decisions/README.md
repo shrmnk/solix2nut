@@ -1,0 +1,21 @@
+# Architecture Decision Records
+
+Decisions live in this repo, not only in chat. ADRs are append-only
+history: when a decision changes, write a new ADR superseding the old
+one and update statuses — never silently rewrite an old ADR's decision.
+
+| No. | Title | Date | Status |
+|---|---|---|---|
+| [0001](0001-language-python-anker-solix-api.md) | Language: Python + anker-solix-api | 2026-12-13 | Accepted |
+| [0002](0002-store-influxdb2.md) | Store: InfluxDB 2 on the Mac mini (SQLite design superseded) | 2026-12-13 | Accepted |
+| [0003](0003-placement-whitebox.md) | Placement: poller on the whitebox | 2026-12-13 | Accepted |
+| [0004](0004-scope-backend-only-standalone.md) | Scope: backend-only, standalone repo, open-source-ready | 2026-12-13 | Accepted |
+| [0005](0005-read-only-v1.md) | Read-only v1: no control, no shutdown in the first build | 2026-12-13 | Superseded (partially) by [0011](0011-gated-actions.md) |
+| [0006](0006-shutdown-ownership-nut.md) | Shutdown ownership: NUT dummy-ups output; upsmon owns shutdown | 2026-12-13 | Accepted |
+| [0007](0007-integrations-webhooks-ha-relay.md) | Integrations: webhooks + HA Discovery + optional MQTT relay | 2026-12-13 | Accepted |
+| [0008](0008-daemon-install-compose.md) | Daemon install: hb-service-style installer + Compose v2 sample | 2026-12-13 | Accepted |
+| [0009](0009-data-honesty-load-attribution.md) | Data honesty: station output watts are the whole connected load | 2026-12-13 | Accepted |
+| [0010](0010-credentials-operator-managed.md) | Credentials: operator-managed, env-file only | 2026-12-13 | Accepted |
+| [0011](0011-gated-actions.md) | Gated write/actions behind one unmistakable opt-in | 2026-12-13 | Accepted |
+| [0012](0012-container-ghcr-unraid-template.md) | Container as primary distribution + Unraid CA template | 2026-12-13 | Accepted |
+| [0013](0013-mcp-streamable-http-tailscale-serve.md) | MCP over Streamable HTTP + tailnet-only exposure via Tailscale Serve | 2026-12-13 | Accepted |

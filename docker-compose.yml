@@ -1,0 +1,78 @@
+# Anker SOLIX InfluxDB Poller — Docker Compose (v2) reference definition.
+#
+# This is the PORTABLE reference definition for hosts with Docker Compose.
+# InfluxDB is NOT a service here: it already runs on the Mac mini (Homebrew)
+# and is reached over the network via INFLUXDB_URL / INFLUXDB_TOKEN in .env.
+#
+# Unraid note: Unraid users deploy via the Docker tab / template mechanism,
+# not via this file under Unraid's UI. This file is the reference definition
+# for the same image, same env names, and same health endpoint; the Unraid
+# path is documented in deploy/unraid/README.md. The container actually
+# deployed on Unraid (stub/no-credential mode) uses the same image and env.
+#
+# Setup:
+#   cp .env.example .env   # then fill it in yourself (chmod 600 .env)
+#   docker compose up -d
+#   docker compose down    # stops/removes the container; InfluxDB data untouched
+#
+# No secrets, tokens, serials, or hostnames are in this file. Everything
+# secret comes from .env, which is never committed.
+
+services:
+  solix2nut:
+    # Build locally AND tag as the published image name; the published
+    # form is ghcr.io/shrmnk/solix2nut:latest (see docs/docker-compose.md).
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: ghcr.io/shrmnk/solix2nut:latest
+    container_name: solix2nut
+    restart: unless-stopped
+    env_file:
+      - .env
+    ports:
+      - "${API_PORT:-8080}:8080"
+    volumes:
+      # Runtime data directory (chmod 700 in the image). The library's
+      # auth cache uses its tmpdir fallback in the non-root container
+      # and is ephemeral; treat this directory as secret storage anyway.
+      - ./data:/app/data
+      # --- Optional: NUT dummy-ups output (opt-in, OFF by default) ---
+      # Uncomment the mount below AND set NUT_ENABLED=true + NUT_DEV_FILE
+      # in .env to the in-container path. The host path must be readable
+      # by the NUT driver user (see docs/nut.md). The dummy-ups driver
+      # itself runs on the NUT host, not in this container.
+      # - ./nut/anker.dev:/nut/anker.dev
+    healthcheck:
+      # The API requires the bearer token on every endpoint, including
+      # /health, so the check reads API_TOKEN from the container env.
+      # With no token configured the check fails (unhealthy) by design:
+      # set API_TOKEN in .env before relying on the health status.
+      test:
+        - CMD-SHELL
+        - >-
+          python -c "import os,urllib.request;
+          req=urllib.request.Request('http://127.0.0.1:8080/health',
+          headers={'Authorization': 'Bearer ' + os.environ.get('API_TOKEN','')});
+          urllib.request.urlopen(req, timeout=5)"
+      interval: 30s
+      timeout: 10s
+      start_period: 20s
+      retries: 3
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+    deploy:
+      resources:
+        limits:
+          cpus: "0.50"
+          memory: 512M
+        reservations:
+          cpus: "0.10"
+          memory: 64M
+    # --- Optional: MQTT relay / HA discovery targets ---
+    # Both are env-only (RELAY_* / HA_MQTT_* in .env). No extra service or
+    # network is needed here; the poller connects outbound to the broker
+    # you configure. Nothing is hardcoded to any broker.

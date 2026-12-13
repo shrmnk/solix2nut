@@ -1,0 +1,117 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>solix2nut — the NUT bridge for Anker</title>
+<meta name="description" content="The NUT bridge for Anker — with API and MCP support. Read-only cloud MQTT to InfluxDB, NUT, API and MCP.">
+<style>
+  :root { color-scheme: light dark; }
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif; line-height: 1.55; }
+  .wrap { max-width: 860px; margin: 0 auto; padding: 0 20px 64px; }
+  header { padding: 56px 0 8px; }
+  h1 { font-size: 2.1rem; line-height: 1.15; margin: 0 0 8px; }
+  .tagline { font-size: 1.15rem; margin: 0 0 16px; }
+  .problem { border-left: 3px solid currentColor; padding-left: 14px; margin: 20px 0; }
+  h2 { margin-top: 44px; font-size: 1.35rem; }
+  .diagram { display: flex; flex-wrap: wrap; gap: 8px; align-items: stretch; margin: 20px 0; }
+  .box { border: 1px solid #888; border-radius: 8px; padding: 12px 14px; flex: 1 1 150px; }
+  .box strong { display: block; margin-bottom: 4px; }
+  .box small { opacity: .8; }
+  .arrow { align-self: center; font-weight: 700; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 12px; margin: 20px 0; }
+  .card { border: 1px solid #888; border-radius: 8px; padding: 14px 16px; }
+  .card h3 { margin: 0 0 6px; font-size: 1rem; }
+  .card p { margin: 0; }
+  pre { overflow-x: auto; border: 1px solid #888; border-radius: 8px; padding: 14px; font-size: .9rem; }
+  code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+  .honesty { border: 1px solid #888; border-radius: 8px; padding: 16px 18px; margin: 20px 0; }
+  .honesty h2 { margin-top: 0; }
+  ul { padding-left: 22px; }
+  footer { margin-top: 48px; font-size: .9rem; opacity: .8; }
+  a { color: inherit; }
+  @media (prefers-color-scheme: dark) {
+    body { background: #111; color: #eee; }
+    .box, .card, pre, .honesty { border-color: #666; }
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1>solix2nut</h1>
+    <p class="tagline">The NUT bridge for Anker — with API and MCP support.</p>
+    <p class="problem">Anker stations speak cloud MQTT, servers speak NUT, and nothing connects them.</p>
+    <p>This bridge subscribes read-only to an Anker SOLIX C1000 Gen 2 station&rsquo;s cloud MQTT stream, records readings in InfluxDB&nbsp;2, and serves them through a read-only HTTP API and an MCP server — and, optionally, maintains a NUT <code>dummy-ups</code> definition file so <code>upsd</code>/<code>upsmon</code> can see the station as a UPS.</p>
+  </header>
+
+  <h2>How it works</h2>
+  <div class="diagram" role="img" aria-label="Anker cloud MQTT to bridge, then to NUT dummy-ups, InfluxDB, API, MCP, and local MQTT broker">
+    <div class="box"><strong>Anker cloud MQTT</strong><small>Subscribe-only stream</small></div>
+    <div class="arrow">&rarr;</div>
+    <div class="box"><strong>Bridge</strong><small>Normalise, sample on-change (max 1/min)</small></div>
+    <div class="arrow">&rarr;</div>
+    <div class="box"><strong>NUT dummy-ups</strong><small>.dev file for upsd / upsmon</small></div>
+    <div class="box"><strong>InfluxDB 2</strong><small>History, configurable retention</small></div>
+    <div class="box"><strong>HTTP API</strong><small>Read-only, token auth</small></div>
+    <div class="box"><strong>MCP</strong><small>Read-only tools for AI agents</small></div>
+    <div class="box"><strong>Local MQTT broker</strong><small>Optional telemetry relay, off by default</small></div>
+  </div>
+
+  <h2>Features</h2>
+  <div class="grid">
+    <div class="card"><h3>NUT bridge</h3><p>Maintains a <code>dummy-ups</code> definition file from the live stream, with verified field mapping and first-class staleness handling.</p></div>
+    <div class="card"><h3>HTTP API</h3><p>Read-only REST: latest reading, time-range queries with aggregation, and health/status including configured vs bucket-actual retention.</p></div>
+    <div class="card"><h3>MCP for AI agents</h3><p>Stdio MCP tools mirroring the API reads, returning the same shapes. Read-only, always.</p></div>
+    <div class="card"><h3>InfluxDB history</h3><p>One measurement, tagged by device and model, with a configurable retention policy (default 45 days).</p></div>
+    <div class="card"><h3>MQTT relay</h3><p>Optional mode: forwards the cloud MQTT stream to a local broker, telemetry-only, off by default. Forwards telemetry/state only, never control topics.</p></div>
+    <div class="card"><h3>Webhooks</h3><p>Optional HMAC-signed event notifications: discharging started, AC input lost/restored, charging-state changes, SOC low-threshold crossings.</p></div>
+    <div class="card"><h3>Home Assistant discovery</h3><p>Optional MQTT Discovery messages so Home Assistant auto-discovers SOC, AC in/out watts, and charge state.</p></div>
+    <div class="card"><h3>One-command daemon install</h3><p><code>hb-service</code>-style installer: systemd on Linux, launchd on macOS, Unraid-aware. Install, status, logs, update.</p></div>
+    <div class="card"><h3>Docker Compose</h3><p>Sample Compose v2 definition with pinned image, restart policy, healthcheck, and logging/resource limits.</p></div>
+  </div>
+
+  <h2>Quickstart</h2>
+  <pre><code>cp .env.example .env
+# Fill in .env yourself (chmod 600 .env)
+pip install .
+solix2nut run</code></pre>
+  <p>With no credentials, the daemon starts, logs that it is waiting for credentials, and writes nothing. Or with Docker Compose:</p>
+  <pre><code>docker compose up -d</code></pre>
+  <p>Install as a service:</p>
+  <pre><code>solix2nut install
+solix2nut status
+solix2nut logs</code></pre>
+
+  <div class="honesty">
+    <h2>What it does NOT do</h2>
+    <ul>
+      <li><strong>Read-only vs the station in v1.</strong> It subscribes and records only; it sends no control commands to the station in its default mode.</li>
+      <li><strong>No shutdown.</strong> There is no shutdown logic in this build. When NUT output mode is on, NUT/<code>upsmon</code> owns shutdown; enabling it is a separate, explicit deploy-time decision.</li>
+      <li><strong>Whole-load watts.</strong> Station AC output watts are everything plugged into the station — the sum of all connected loads — never one device alone.</li>
+    </ul>
+  </div>
+
+  <h2>Docs</h2>
+  <ul>
+    <li><a href="../docs/architecture.md">Architecture</a></li>
+    <li><a href="../docs/configuration.md">Configuration</a></li>
+    <li><a href="../docs/http-api.md">HTTP API</a></li>
+    <li><a href="../docs/mcp.md">MCP server</a></li>
+    <li><a href="../docs/nut.md">NUT output</a></li>
+    <li><a href="../docs/mqtt-relay.md">MQTT relay</a></li>
+    <li><a href="../docs/webhooks.md">Webhooks</a></li>
+    <li><a href="../docs/home-assistant.md">Home Assistant</a></li>
+    <li><a href="../docs/daemon-install.md">Daemon install</a></li>
+    <li><a href="../docs/docker-compose.md">Docker Compose deploy</a></li>
+    <li><a href="../docs/security.md">Security</a></li>
+    <li><a href="../docs/decisions/README.md">Architecture Decision Records</a></li>
+  </ul>
+
+  <footer>
+    <p>Repository: <a href="https://github.com/shrmnk/solix2nut">github.com/shrmnk/solix2nut</a>. The page renders from any static host; it has no build step, no external fonts, and no trackers.</p>
+  </footer>
+</div>
+</body>
+</html>
