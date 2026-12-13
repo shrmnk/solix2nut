@@ -93,10 +93,24 @@ def decrypt_credentials(key, blob):
 
 
 def _atomic_write(path, data, mode=0o600):
-    """Write bytes atomically (temp file + rename) with the given mode."""
+    """Write bytes atomically (temp file + rename) with the given mode.
+
+    Bind-mounted files (e.g. the .env file bind-mounted into the
+    container at /app/.env, where /app itself is not writable by the
+    app user) cannot take a temp file + rename in their directory. In
+    that case fall back to writing through the destination path
+    itself, which updates the bind-mounted host file in place. The
+    fallback is not atomic, but it is the only write that can reach a
+    bind-mounted file; atomicity is preserved wherever the directory
+    is writable.
+    """
     directory = os.path.dirname(os.path.abspath(path))
     os.makedirs(directory, exist_ok=True)
-    fd, tmp_path = tempfile.mkstemp(dir=directory, prefix=".tmp-")
+    try:
+        fd, tmp_path = tempfile.mkstemp(dir=directory, prefix=".tmp-")
+    except OSError:
+        _direct_write(path, data, mode)
+        return
     try:
         with os.fdopen(fd, "wb") as fh:
             fh.write(data)
@@ -109,7 +123,20 @@ def _atomic_write(path, data, mode=0o600):
             os.remove(tmp_path)
         except OSError:
             pass
-        raise
+        _direct_write(path, data, mode)
+        return
+    try:
+        os.chmod(path, mode)
+    except OSError:
+        pass
+
+
+def _direct_write(path, data, mode=0o600):
+    """Write bytes through the destination path (bind-mount safe)."""
+    with open(path, "wb") as fh:
+        fh.write(data)
+        fh.flush()
+        os.fsync(fh.fileno())
     try:
         os.chmod(path, mode)
     except OSError:

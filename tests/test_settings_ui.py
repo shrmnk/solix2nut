@@ -146,6 +146,25 @@ class CredentialStoreTest(unittest.TestCase):
             mode = stat.S_IMODE(os.stat(path).st_mode)
             self.assertEqual(mode, 0o600)
 
+    def test_update_env_file_falls_back_to_direct_write(self):
+        # Bind-mounted .env files (container /app/.env) live in a
+        # directory the app user cannot write, so mkstemp in that
+        # directory fails; the write must still reach the file.
+        with tempfile.TemporaryDirectory() as tmp:
+            path = _write_env(tmp, ["SETTINGS_UI=false\n", "# comment\n"])
+            original_mkstemp = tempfile.mkstemp
+            def _failing_mkstemp(*args, **kwargs):
+                raise PermissionError("read-only directory")
+            tempfile.mkstemp = _failing_mkstemp
+            try:
+                update_env_file(path, {"SETTINGS_UI": "true"})
+            finally:
+                tempfile.mkstemp = original_mkstemp
+            with open(path, encoding="utf-8") as fh:
+                text = fh.read()
+            self.assertIn("SETTINGS_UI=true", text)
+            self.assertIn("# comment", text)
+            self.assertEqual(stat.S_IMODE(os.stat(path).st_mode), 0o600)
     def test_save_generates_key_migrates_and_blanks_plaintext(self):
         with tempfile.TemporaryDirectory() as tmp:
             env_path = _write_env(tmp, [

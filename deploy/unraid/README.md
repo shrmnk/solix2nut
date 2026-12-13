@@ -79,6 +79,13 @@ localhost/tailnet-only, turn it off from the page as soon as the
 credentials are saved, and do not add the flag to the template
 defaults — it stays empty/off there.
 
+Permissions: the image runs as non-root uid 10001, so the
+bind-mounted `.env` file and the `data/` directory must be writable
+by uid 10001 (for example `chown 10001` on both, keeping `.env`
+chmod 600 and `data/` chmod 700) — otherwise settings saves fail,
+because the app cannot write the store or the `.env` file. The
+poller itself needs no writes while waiting for credentials.
+
 ## NUT output (optional)
 
 Only with `NUT_ENABLED=true` + `NUT_DEV_FILE` in `.env`, and the
