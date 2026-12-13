@@ -15,7 +15,9 @@ one and update statuses — never silently rewrite an old ADR's decision.
 | [0007](0007-integrations-webhooks-ha-relay.md) | Integrations: webhooks + HA Discovery + optional MQTT relay | 2026-12-13 | Accepted |
 | [0008](0008-daemon-install-compose.md) | Daemon install: hb-service-style installer + Compose v2 sample | 2026-12-13 | Accepted |
 | [0009](0009-data-honesty-load-attribution.md) | Data honesty: station output watts are the whole connected load | 2026-12-13 | Accepted |
-| [0010](0010-credentials-operator-managed.md) | Credentials: operator-managed, env-file only | 2026-12-13 | Accepted |
+| [0010](0010-credentials-operator-managed.md) | Credentials: operator-managed, env-file only | 2026-12-13 | Superseded (partially) by [0014](0014-settings-ui-encrypted-credentials.md) |
 | [0011](0011-gated-actions.md) | Gated write/actions behind one unmistakable opt-in | 2026-12-13 | Accepted |
 | [0012](0012-container-ghcr-unraid-template.md) | Container as primary distribution + Unraid CA template | 2026-12-13 | Accepted |
 | [0013](0013-mcp-streamable-http-tailscale-serve.md) | MCP over Streamable HTTP + tailnet-only exposure via Tailscale Serve | 2026-12-13 | Accepted |
+| [0014](0014-settings-ui-encrypted-credentials.md) | Settings UI + encrypted credential store (Fernet, key in .env) | 2026-12-14 | Accepted |
+| [0015](0015-lifecycle-events.md) | Lifecycle events + restart endpoint | 2026-12-14 | Accepted |

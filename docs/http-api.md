@@ -4,11 +4,14 @@
 - [Endpoints](#endpoints)
 - [Example responses](#example-responses)
 - [Control endpoints (gated, dangerous)](#control-endpoints-gated-dangerous)
+- [Settings UI endpoints (gated)](#settings-ui-endpoints-gated)
+- [`POST /restart`](#post-restart)
 
 Read-only REST, stdlib only. Token auth on **every** endpoint, including
-`/` and `/health`. There are no write endpoints except the gated control
-endpoints documented at the bottom of this page. The root response is
-plain text — there is no HTML, dashboard, or frontend of any kind.
+`/` and `/health`. The only write surfaces are the gated control
+endpoints, the settings UI endpoints, and `POST /restart`, each
+documented below. The root response is plain text; the settings page
+is the only HTML in the app (see [settings-ui.md](settings-ui.md)).
 
 Base URL: `http://<api-host>:<api-port>` (defaults `127.0.0.1:8080`).
 The Docker image binds `0.0.0.0` inside the container (explicit,
@@ -36,6 +39,11 @@ every request.
 | `GET` | `/api/v1/readings` | Time-range query |
 | `POST` | `/mcp` | MCP over Streamable HTTP: JSON-RPC 2.0, same tools/shapes as stdio; token required; `GET /mcp` → 405 (see [mcp.md](mcp.md)) |
 | `POST` | `/api/v1/actions/<action>` | Gated control endpoint — see below |
+| `GET` | `/settings` | Settings UI page (HTML; gated by `SETTINGS_UI=true`) |
+| `GET` | `/settings/status` | Presence-only settings status (JSON) |
+| `POST` | `/settings` | Save credentials (encrypted store; gated) |
+| `POST` | `/settings/disable` | Turn the settings UI off (confirm required) |
+| `POST` | `/restart` | Restart the process (confirm required; gated by `SETTINGS_UI=true`) |
 
 ### `GET /api/v1/readings` parameters
 
@@ -169,3 +177,59 @@ Request body:
 power). Responses: `200` with the executor result; `400` for invalid
 params or missing confirmation; `403` when the gate is off; `503` when
 the gate is on but no live action backend is configured in the process.
+
+## Settings UI endpoints (gated)
+
+Available only when `SETTINGS_UI=true` (exactly) in the `.env` file,
+re-read on every request. With the gate off, authenticated requests
+get `404`; unauthenticated requests get `401` first, as everywhere.
+Full behaviour: [settings-ui.md](settings-ui.md). The settings routes
+are never exposed via MCP.
+
+- `GET /settings` → the single HTML settings page. Stored values are
+  never rendered; fields show Set / Not set only.
+- `GET /settings/status` → presence booleans per field, the
+  `settings_ui_enabled` flag, `decryption_key_set`, `store_present`,
+  `store_unreadable`, `plaintext_credentials_present`, and the
+  restart-required hint. No values, ever.
+- `POST /settings` → JSON body (or form-encoded) with any subset of
+  the credential fields; blank fields keep their stored values.
+  Saves the encrypted store, blanks plaintext credential fields in
+  `.env`, ensures `DECRYPTION_KEY` exists. Response: `{"saved": true,
+  "restart_required": true, "restart_hint": "...",
+  "restart_endpoint": "/restart", "fields": {...presence...}}`.
+  Form posts return the settings page with the restart notice and
+  restart form instead.
+- `POST /settings/disable` → body `{"confirm": true}` (or the page's
+  confirmation checkbox). Writes `SETTINGS_UI=false` into `.env`;
+  the next settings request `404`s. Credentials/store untouched.
+
+## `POST /restart`
+
+Restarts the solix2nut process. Gated by `SETTINGS_UI=true` — the
+management surface, **not** the station-actions gate — and never
+exposed via MCP. Request body:
+
+```json
+{
+  "confirm": true,
+  "reason": "credentials saved"
+}
+```
+
+`confirm` (boolean `true`, or `"true"`/`"on"`/`"1"` form-encoded) is
+required; missing confirmation → `400`. `reason` is optional, trimmed,
+capped at 200 characters, control characters rejected (`400`).
+
+Behaviour, in order: (1) best-effort `restarting` lifecycle event to
+InfluxDB (`solix_event` measurement, `type=restart`) and to the MQTT
+relay status topic — failures logged by class, never blocking;
+(2) response `200 {"restarting": true, "reason": "<reason>"}`;
+(3) the process exits so the supervisor / Docker restart policy /
+systemd / launchd brings it back. A foreground run without a
+supervisor just exits. A restarted process re-reads the `.env` file
+fresh for `DECRYPTION_KEY`/store path and reads the encrypted store
+fresh, so settings-UI saves take effect; hand-edited changes to
+other `.env` variables still need a container recreate (see
+[settings-ui.md](settings-ui.md)). With the gate off → `404`;
+without a token → `401`.

@@ -46,10 +46,37 @@ def _build_store_state(config):
     return store, PollerState()
 
 
+def _startup_config(args):
+    """Load config with a fresh .env re-read + encrypted-store overlay.
+
+    Docker restarts do not re-read --env-file, so the .env FILE is
+    re-read here for DECRYPTION_KEY / store path, and the encrypted
+    credential store is read fresh. Hand-edited changes to OTHER
+    .env vars still need a container recreate.
+    """
+    from .config import apply_encrypted_credentials, reload_credential_env
+    env_file = getattr(args, "env_file", None)
+    if env_file:
+        reload_credential_env(env_file)
+    elif os.path.exists(".env"):
+        reload_credential_env(".env")
+    config = load_config()
+    apply_encrypted_credentials(config)
+    return config
+
+
+def _announce_online(config, store, relay_publish=None):
+    from .lifecycle import LifecycleAnnouncer
+    announcer = LifecycleAnnouncer(config, store,
+                                   relay_publish=relay_publish)
+    announcer.announce_online()
+    return announcer
+
+
 def cmd_run(args):
     _load_env(args)
     _setup_logging(args.log_level)
-    config = load_config()
+    config = _startup_config(args)
     from .config import validate_config
     try:
         validate_config(config)
@@ -59,6 +86,8 @@ def cmd_run(args):
     from .actions import ActionsGate
     gate = ActionsGate(config.actions_gate_raw)
     LOGGER.info("%s", gate.mode_message())
+    LOGGER.info("settings UI %s",
+                "enabled" if config.settings_ui_enabled else "disabled")
     if config.actions_gate_present_but_off:
         LOGGER.warning(
             "WARNING: ALLOW_ACTIONS_I_KNOW_WHAT_I_AM_DOING is set to %r, "
@@ -75,13 +104,15 @@ def cmd_run(args):
     store, state = _build_store_state(config)
     from .api_server import create_server
     from .poller import Poller
-    server = create_server(config, store, state)
+    poller = Poller(config, store, state)
+    lifecycle = _announce_online(
+        config, store, relay_publish=poller.relay.publish_status)
+    server = create_server(config, store, state, lifecycle=lifecycle)
     api_thread = threading.Thread(target=server.serve_forever, daemon=True,
                                   name="http-api")
     api_thread.start()
     LOGGER.info("HTTP API listening on %s:%d (token auth on every endpoint)",
                 config.api_host, config.api_port)
-    poller = Poller(config, store, state)
 
     def _on_signal(signum, frame):
         LOGGER.info("Signal %s received; shutting down", signum)
@@ -100,8 +131,9 @@ def cmd_run(args):
 def cmd_api(args):
     _load_env(args)
     _setup_logging(args.log_level)
-    config = load_config()
+    config = _startup_config(args)
     store, state = _build_store_state(config)
+    _announce_online(config, store)
     from .api_server import serve_forever
     serve_forever(config, store, state)
     return 0
@@ -110,7 +142,7 @@ def cmd_api(args):
 def cmd_mcp(args):
     _load_env(args)
     _setup_logging(args.log_level)
-    config = load_config()
+    config = _startup_config(args)
     store, state = _build_store_state(config)
     from .mcp_server import serve_stdio
     serve_stdio(store, state, config)
@@ -204,7 +236,7 @@ async def _run_live_action(config, action, params, confirm):
 def cmd_action(args):
     _load_env(args)
     _setup_logging(args.log_level)
-    config = load_config()
+    config = _startup_config(args)
     from .actions import ActionError, ActionExecutor, ActionsGate
     gate = ActionsGate(config.actions_gate_raw)
     print(gate.mode_message())

@@ -7,8 +7,11 @@ any network service.
 """
 from __future__ import annotations
 
+import logging
 import os
 from dataclasses import dataclass, field
+
+LOGGER = logging.getLogger(__name__)
 
 
 def parse_dotenv_text(text):
@@ -31,8 +34,14 @@ def parse_dotenv_text(text):
     return values
 
 
-def load_dotenv_file(path):
-    """Load a .env file into os.environ without overwriting existing vars."""
+def load_dotenv_file(path, override=False):
+    """Load a .env file into os.environ without overwriting existing vars.
+
+    With ``override=True`` the file's values replace existing ones; the
+    startup path uses that for credential keys only (see
+    reload_credential_env), because a Docker restart does not re-read
+    --env-file.
+    """
     try:
         with open(path, "r", encoding="utf-8") as fh:
             parsed = parse_dotenv_text(fh.read())
@@ -40,10 +49,104 @@ def load_dotenv_file(path):
         return {}
     loaded = {}
     for key, value in parsed.items():
-        if key not in os.environ:
+        if override or key not in os.environ:
             os.environ[key] = value
             loaded[key] = value
     return loaded
+
+
+def reload_credential_env(path):
+    """Re-read credential-relevant keys from the .env FILE at startup.
+
+    Docker restart-policy restarts do NOT re-read --env-file, so a
+    restarted process must re-read the file itself for DECRYPTION_KEY
+    and the credential-store path, or settings-UI saves would only
+    take effect after a container recreate. Only these keys are
+    overridden; every other .env change still needs a recreate (see
+    docs/settings-ui.md). Returns the keys re-read (names only).
+    """
+    from .credential_store import parse_env_file
+
+    values = parse_env_file(path)
+    reloaded = {}
+    for key in ("DECRYPTION_KEY", "CREDENTIALS_STORE_FILE",
+                "SETTINGS_ENV_FILE"):
+        if key in values:
+            os.environ[key] = values[key]
+            reloaded[key] = values[key]
+    if reloaded:
+        LOGGER.info("re-read credential keys from env file (values not logged)")
+    return reloaded
+
+
+def apply_encrypted_credentials(config, env_file_path=None, store_path=None):
+    """Overlay the encrypted credential store onto a loaded Config.
+
+    The store wins over plaintext .env fields; a present-but-
+    unreadable store fails closed to no credentials. Plaintext
+    credential fields log a loud once-per-startup warning. Returns
+    the resolve flags dict (presence only). Never logs a value.
+    """
+    from .credential_store import (
+        CREDENTIAL_KEYS,
+        load_store_values,
+        parse_env_file,
+        resolve_credentials,
+    )
+
+    env_path = env_file_path or config.settings_env_file or ".env"
+    store = store_path or config.credentials_store_file
+    env_values = parse_env_file(env_path)
+    key = (config.decryption_key or "").strip() or (
+        env_values.get("DECRYPTION_KEY", "") or "").strip()
+    if key and not config.decryption_key:
+        config.decryption_key = key
+    store_values, status = load_store_values(store, key)
+    plaintext = {
+        "ANKER_EMAIL": config.anker_email,
+        "ANKER_PASSWORD": config.anker_password,
+        "ANKER_COUNTRY": config.anker_country,
+        "ANKER_DEVICE_SN": config.device_sn,
+        "INFLUXDB_URL": config.influxdb_url,
+        "INFLUXDB_TOKEN": config.influxdb_token,
+        "INFLUXDB_ORG": config.influxdb_org,
+        "INFLUXDB_BUCKET": config.influxdb_bucket,
+    }
+    resolved, flags = resolve_credentials(plaintext, store_values, status)
+    if flags["store_unreadable"]:
+        LOGGER.warning(
+            "WARNING: credential store is present but cannot be decrypted "
+            "(missing or wrong DECRYPTION_KEY, or tampered store). Running "
+            "with no credentials. Re-enter credentials via the settings UI.")
+    if flags["plaintext_warning"]:
+        LOGGER.warning(
+            "WARNING: plaintext credentials in .env — re-save via the "
+            "settings UI to encrypt them; the encrypted store will then "
+            "replace the plaintext fields.")
+    if flags["store_wins_warning"]:
+        LOGGER.warning(
+            "WARNING: both an encrypted credential store and plaintext "
+            ".env credential fields are present and differ; the encrypted "
+            "store wins.")
+    if status == "ok":
+        config.anker_email = resolved["ANKER_EMAIL"]
+        config.anker_password = resolved["ANKER_PASSWORD"]
+        config.anker_country = resolved["ANKER_COUNTRY"]
+        config.device_sn = resolved["ANKER_DEVICE_SN"]
+        config.influxdb_url = resolved["INFLUXDB_URL"]
+        config.influxdb_token = resolved["INFLUXDB_TOKEN"]
+        config.influxdb_org = resolved["INFLUXDB_ORG"]
+        config.influxdb_bucket = resolved["INFLUXDB_BUCKET"]
+    elif status in ("no_key", "corrupt"):
+        config.anker_email = ""
+        config.anker_password = ""
+        config.anker_country = ""
+        config.device_sn = ""
+        config.influxdb_url = ""
+        config.influxdb_token = ""
+        config.influxdb_org = ""
+        config.influxdb_bucket = ""
+    return flags
 
 
 def _int_env(env, name, default):
@@ -127,6 +230,17 @@ class Config:
     actions_gate_raw: str = ""
     actions_audit_log: str = ""
 
+    # --- Settings UI + encrypted credential store ---
+    # SETTINGS_UI enables the settings page ONLY when exactly "true"
+    # (case-sensitive); the flag is re-read from the .env file per
+    # request. DECRYPTION_KEY is the Fernet key for the encrypted
+    # credential store and lives in .env (chmod 600); see
+    # docs/settings-ui.md for the same-box trade-off.
+    settings_ui_enabled: bool = False
+    decryption_key: str = ""
+    credentials_store_file: str = "data/credentials.enc"
+    settings_env_file: str = ""
+
     @property
     def credentials_configured(self):
         return bool(self.anker_email and self.anker_password and self.device_sn)
@@ -175,6 +289,8 @@ class Config:
             "ha_enabled": self.ha_enabled,
             "relay_enabled": self.relay_enabled,
             "nut_enabled": self.nut_enabled,
+            "settings_ui_enabled": self.settings_ui_enabled,
+            "decryption_key_configured": bool(self.decryption_key),
         }
 
 
@@ -257,4 +373,10 @@ def load_config(env=None):
         actions_gate_raw=str(env.get(
             "ALLOW_ACTIONS_I_KNOW_WHAT_I_AM_DOING", "") or ""),
         actions_audit_log=str(env.get("ACTIONS_AUDIT_LOG", "") or "").strip(),
+        settings_ui_enabled=str(env.get("SETTINGS_UI", "") or "") == "true",
+        decryption_key=str(env.get("DECRYPTION_KEY", "") or "").strip(),
+        credentials_store_file=str(
+            env.get("CREDENTIALS_STORE_FILE", "") or "data/credentials.enc"
+        ).strip() or "data/credentials.enc",
+        settings_env_file=str(env.get("SETTINGS_ENV_FILE", "") or "").strip(),
     )

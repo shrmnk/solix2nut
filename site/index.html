@@ -84,6 +84,9 @@ solix2nut run</code></pre>
 solix2nut status
 solix2nut logs</code></pre>
 
+  <h2>Settings UI (opt-in, off by default)</h2>
+  <p>One simple page for entering the Anker and InfluxDB credentials in a browser instead of editing <code>.env</code> by hand. Turn it on with <code>SETTINGS_UI=true</code> in <code>.env</code> and restart; it stores credentials encrypted at rest (key in <code>.env</code> as <code>DECRYPTION_KEY</code>) and never shows a stored value. <strong>Turn it off again as soon as the credentials are saved</strong> — the page warns you and offers the off-switch once the Anker email, password, and serial are all set; turning it off does not delete the saved credentials. Keep it localhost or tailnet-only; never expose it publicly. Full detail: <a href="../docs/settings-ui.md">settings UI docs</a>.</p>
+
   <div class="honesty">
     <h2>What it does NOT do</h2>
     <ul>
@@ -105,6 +108,7 @@ solix2nut logs</code></pre>
     <li><a href="../docs/home-assistant.md">Home Assistant</a></li>
     <li><a href="../docs/daemon-install.md">Daemon install</a></li>
     <li><a href="../docs/docker-compose.md">Docker Compose deploy</a></li>
+    <li><a href="../docs/settings-ui.md">Settings UI</a></li>
     <li><a href="../docs/security.md">Security</a></li>
     <li><a href="../docs/decisions/README.md">Architecture Decision Records</a></li>
   </ul>

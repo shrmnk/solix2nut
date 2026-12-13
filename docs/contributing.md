@@ -19,7 +19,10 @@ assertion, no-credential startup, degradation/buffering, webhooks
 (signature + retries + off), HA discovery (payloads + off), NUT
 mapping/staleness/validation, MQTT relay (topics + raw-off + broker-down
 + off), installer dry-run rendering, and the actions gate (default
-read-only, allowlist, audit, MCP action-free). Anything that could not
+read-only, allowlist, audit, MCP action-free), plus the settings UI
+(gate, auth, encrypted store, migration, off-switch, no values ever)
+and lifecycle events (online/restarting payloads, restart endpoint
+confirm/reason, failure-safe announcements). Anything that could not
 be tested without live credentials is listed in the README/handoff as
 live-owed, not claimed.
 
@@ -43,8 +46,10 @@ and update statuses — never silently rewrite an old ADR's decision.
 ## Scope guardrails
 
 - Backend only. No frontend, no UI assets, no JS/CSS build step. The
-  one exception is the static marketing page under `site/`, which must
-  not import or depend on backend code.
+  exceptions are the static marketing page under `site/`, which must
+  not import or depend on backend code, and the single gated settings
+  page (`GET /settings`), which is one served HTML string with inline
+  CSS, no JavaScript, and no external resources.
 - Standalone repo: no Bob/CRM code, imports, or references anywhere.
 - No publishing: do not create a remote, do not push. Readiness is
   reported with a checklist, not a publish.

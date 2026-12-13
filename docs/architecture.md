@@ -98,6 +98,13 @@ The poller never mutates retention at runtime. Downsampling for long
 ranges is done at read time (mean aggregation in the range query); there
 are no InfluxDB tasks or continuous queries in v1.
 
+A second measurement, `solix_event`, carries lifecycle events only:
+tag `type=online|restart`, string fields `event`/`reason`/`version`,
+boolean mode fields (`read_only`, `actions_enabled`). It is written
+best-effort on startup and before a `POST /restart`, never blocks
+either, and never carries secrets. See [settings-ui.md](settings-ui.md)
+and ADR 0015 in [decisions/](decisions/README.md).
+
 ## Shared read path
 
 `src/solix2nut/queries.py` is the ONE read path: `latest_reading()`,
@@ -112,7 +119,8 @@ counts) is kept in memory and exposed by the health endpoint only. It is
 deliberately NOT written as a second InfluxDB measurement: health rows
 would create data even when the station is silent, and last-write age is
 already derivable from the real measurement. A restart is visible as a
-gap in last-write age.
+gap in last-write age, with a `solix_event` lifecycle row (and a relay
+status message) explaining it — see the schema section above.
 
 ## Degradation and outages
 
@@ -140,6 +148,9 @@ gap in last-write age.
 src/solix2nut/
   cli.py          entry points: run / api / mcp / action / service / verify-nut
   config.py       env-only configuration + validation
+  credential_store.py  Fernet credential store + .env file maintenance
+  settings_ui.py  one gated settings page (no JS, no external resources)
+  lifecycle.py    online/restarting announcements (InfluxDB + relay status)
   anker_client.py subscribe-only cloud client (read-only by construction)
   field_map.py    A1763 MQTT field mapping + canonical aliases
   sampling.py     on-change + interval-cap sampling

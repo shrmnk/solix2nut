@@ -25,6 +25,7 @@ server. Optionally, it also maintains a NUT `dummy-ups` definition file so
 - [Setup](#setup)
 - [Install as a service](#install-as-a-service)
 - [Configuration summary](#configuration-summary)
+- [Settings UI (opt-in)](#settings-ui-opt-in)
 - [Surfaces](#surfaces)
 - [What it does NOT do](#what-it-does-not-do)
 - [Docs](#docs)
@@ -99,7 +100,9 @@ via the Docker tab / Community Applications template instead — see
    owner-account credentials, the device serial, and the InfluxDB settings.
    Use the **owner** account: shared/member accounts receive no device
    data. See [docs/security.md](docs/security.md) for secret handling,
-   including the library's plaintext auth-token cache.
+   including the library's plaintext auth-token cache. Alternatively,
+   enter the credentials through the opt-in settings UI (next section)
+   — it stores them encrypted; see [docs/settings-ui.md](docs/settings-ui.md).
 3. Start the daemon (`solix2nut run`, a service install, or Compose).
 4. Verify with the API `/health` endpoint: it reports poller status, last
    MQTT/write ages, InfluxDB reachability, and configured vs bucket-actual
@@ -135,6 +138,20 @@ default, and example shape — lives in
 | Sampling | `POLLER_MIN_INTERVAL_SECONDS`, `POLLER_HEARTBEAT_SECONDS` | `60`, `900` |
 | API | `API_HOST`, `API_PORT`, `API_TOKEN` | `127.0.0.1`, `8080`, (unset = all requests denied) |
 | Actions gate | `ALLOW_ACTIONS_I_KNOW_WHAT_I_AM_DOING` | (unset = read-only) |
+| Settings UI | `SETTINGS_UI` | `false` (off; exact `true` only) |
+| Encrypted store | `DECRYPTION_KEY`, `CREDENTIALS_STORE_FILE` | (key generated on first settings save) |
+
+## Settings UI (opt-in)
+
+One dead-simple page (`GET /settings`, token auth) for entering the
+Anker + InfluxDB credentials in a browser instead of editing `.env`.
+It is off by default — enable with `SETTINGS_UI=true` in `.env` and
+restart — stores credentials encrypted at rest, and should be turned
+off again as soon as the credentials are saved (the page warns you
+and offers the off-switch once all three Anker fields are set).
+Full detail, including the key-in-`.env` trade-off and the restart
+flow: [docs/settings-ui.md](docs/settings-ui.md). Keep it localhost
+or tailnet-only; never expose it publicly.
 
 ## Surfaces
 
@@ -150,6 +167,8 @@ default, and example shape — lives in
 - **Webhooks** (opt-in, HMAC-signed): [docs/webhooks.md](docs/webhooks.md).
 - **Home Assistant MQTT Discovery** (opt-in): [docs/home-assistant.md](docs/home-assistant.md).
 - **Gated actions** (opt-in, default read-only): [docs/actions.md](docs/actions.md).
+- **Settings UI** (opt-in, off by default; one page, encrypted
+  credential store, turn off after saving): [docs/settings-ui.md](docs/settings-ui.md).
 
 ## What it does NOT do
 
@@ -163,9 +182,10 @@ default, and example shape — lives in
   direct-shutdown path stays disabled, and config validation refuses to
   arm both. Enabling NUT shutdown on Unraid is a separate,
   destructive-config step needing explicit go-ahead at deploy time.
-- **No frontend.** No web UI, dashboard, or chart page. The API root is a
-  plain-text response. (The one marketing page under `site/` is collateral,
-  not an app UI.)
+- **No frontend, except one gated page.** No web UI, dashboard, or chart page. The API root is a
+  plain-text response. The exceptions are the one marketing page under `site/` (collateral,
+  not an app UI) and the single opt-in settings page (`SETTINGS_UI=true`,
+  token auth, localhost/tailnet-only) for entering credentials.
 - **No invented data.** Only fields the MQTT stream decodes are recorded.
   AC input voltage, per-cell voltages, cumulative kWh, and separate solar
   vs car input are not in the stream and are never fabricated.
@@ -188,6 +208,7 @@ default, and example shape — lives in
 | [docs/webhooks.md](docs/webhooks.md) | Events, signing, retries |
 | [docs/home-assistant.md](docs/home-assistant.md) | Discovery payloads, HA prerequisite |
 | [docs/actions.md](docs/actions.md) | Gate semantics, allowlist, audit log |
+| [docs/settings-ui.md](docs/settings-ui.md) | Settings page, encrypted store, restart flow |
 | [docs/daemon-install.md](docs/daemon-install.md) | install/uninstall/start/stop/logs/update |
 | [docs/docker-compose.md](docs/docker-compose.md) | Compose deploy, Unraid note |
 | [docs/troubleshooting.md](docs/troubleshooting.md) | Common failures, how to check recording |
