@@ -22,7 +22,7 @@ the station is on Wi-Fi in the Anker app.
 | "Device not found in device list" | Wrong serial, or a shared/member account | Use the owner account; verify the serial in the Anker app |
 | Log repeats "Anker setup failed" about every 60s | Cloud/MQTT unreachable, or auth rejected | Check the network path to the Anker cloud; verify the owner-account credentials; a 401/403 means re-authentication failed — re-enter credentials, do not shorten the backoff |
 | Stream silent after credentials entered, no errors | The device only sends unsolicited messages; nothing is wrong yet | Expected cadence: readings arrive only when the device emits; check station Wi-Fi in the Anker app; `/health` MQTT age grows until the next message |
-| "Could not create the MQTT device object" | Serial/model not in the library factory map, or installed library drift | Confirm serial + model A1763; check the installed library is exactly v3.9.2; see ADR 0014 |
+| "Could not create the MQTT device object" | Serial/model not in the library factory map, or installed library drift | Confirm serial + model A1763; check the installed library is exactly v3.9.2; see ADR 0017 |
 | API returns 401 on every endpoint | `API_TOKEN` unset or wrong header | Header must be `Authorization: Bearer <token>`; an empty token denies everything |
 | `/health` shows retention drift | Bucket RP differs from `INFLUXDB_RETENTION_DAYS` | Reconcile the bucket RP (setup step) and the env value; the poller never changes it |
 | Writes failing, buffer growing | InfluxDB down / wrong URL / token scope | `INFLUXDB_URL` reachable from the poller host; token scoped to the bucket |
