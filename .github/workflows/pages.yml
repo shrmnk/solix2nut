@@ -1,38 +1,37 @@
-# GitHub Pages deploy — DISABLED (documentation only).
+# GitHub Pages deploy for the one-pager under site/.
 #
-# Pages stays disabled and nothing is pushed. This workflow is a record
-# of how the one-pager under site/ will deploy once the repo is reviewed
-# and published. To enable: uncomment the lines below, set the Pages
-# source to GitHub Actions in the repository settings, and push.
-#
-# name: Deploy one-pager to GitHub Pages
-# on:
-#   push:
-#     branches: ["main"]
-#     paths: ["site/**"]
-#   workflow_dispatch:
-# permissions:
-#   contents: read
-#   pages: write
-#   id-token: write
-# concurrency:
-#   group: "pages"
-#   cancel-in-progress: false
-# jobs:
-#   deploy:
-#     environment:
-#       name: github-pages
-#       url: ${{ steps.deployment.outputs.page_url }}
-#     runs-on: ubuntu-latest
-#     steps:
-#       - name: Checkout
-#         uses: actions/checkout@v4
-#       - name: Setup Pages
-#         uses: actions/configure-pages@v5
-#       - name: Upload artifact
-#         uses: actions/upload-pages-artifact@v3
-#         with:
-#           path: "site"
-#       - name: Deploy to GitHub Pages
-#         id: deployment
-#         uses: actions/deploy-pages@v4
+# Pages source is GitHub Actions (the legacy branch/path source only
+# supports / and /docs, so site/ deploys via this workflow). The
+# workflow publishes the static site/ directory only; no build step,
+# no secrets. The Pages URL is https://shrmnk.github.io/solix2nut/
+name: Deploy one-pager to GitHub Pages
+on:
+  push:
+    branches: ["main"]
+    paths: ["site/**"]
+  workflow_dispatch:
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+concurrency:
+  group: "pages"
+  cancel-in-progress: false
+jobs:
+  deploy:
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Setup Pages
+        uses: actions/configure-pages@v5
+      - name: Upload artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: "site"
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4
