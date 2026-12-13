@@ -29,13 +29,22 @@ same InfluxDB through the same query functions.
 
 ## Subscribe-only MQTT
 
-The poller uses `anker-solix-api` (pinned `v3.9.2`, git tag — no PyPI
-package exists) to log in with the owner account, enumerate sites/devices
-(reads only), obtain MQTT credentials from the cloud, and subscribe to the
-station's data topic. It uses subscribe + message callback with an empty
-trigger set. It never calls the publish / realtime-trigger / status-request
-/ command paths and never calls any `set_*` method. Connecting and
-subscribing alone sends no control command.
+The poller uses `anker-solix-api` (pinned `v3.9.2`, git tag -- no PyPI
+package exists) to log in with the owner account and enumerate
+sites/devices (reads only). The adapter (`anker_client.py`) imports
+`AnkerSolixApi` from `anker_solix_api.api` and the device factory from
+`anker_solix_api.mqtt_factory`: the package top level exports neither
+class, and a 0.1.0 build that imported from the top level silently
+never subscribed (fixed in ADR 0017; see
+[0017](decisions/0017-anker-adapter-v392-surface.md)). It starts the
+MQTT session with no custom message callback, so the library's
+default extraction decodes messages into the device cache; it
+registers an update callback that reads `device.get_status()` on
+each new-values update, and subscribes the session to the station's
+`dt/<app>/<pn>/<sn>/#` topic. It never calls the publish /
+realtime-trigger / status-request / command paths and never calls
+any `set_*` method. Connecting and subscribing alone sends no
+control command.
 
 Without an active realtime trigger, the poller sees only the slower
 unsolicited messages the device already emits (plus whatever the Anker app

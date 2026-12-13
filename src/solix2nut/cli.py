@@ -214,7 +214,7 @@ async def _run_live_action(config, action, params, confirm):
     from .actions import ActionExecutor, LibraryActionClient
     from .anker_client import _maybe_await
     import aiohttp
-    from anker_solix_api import AnkerSolixApi
+    from anker_solix_api.api import AnkerSolixApi
     async with aiohttp.ClientSession() as session:
         api = AnkerSolixApi(config.anker_email, config.anker_password,
                             config.anker_country, session, LOGGER)
@@ -224,11 +224,10 @@ async def _run_live_action(config, action, params, confirm):
         if config.device_sn not in devices:
             raise RuntimeError("device not found in Anker account device list")
         await _maybe_await(api.startMqttSession())
-        try:
-            from anker_solix_api import SolixMqttDeviceFactory
-        except ImportError:
-            from anker_solix_api.mqtt_device import SolixMqttDeviceFactory
+        from anker_solix_api.mqtt_factory import SolixMqttDeviceFactory
         device = SolixMqttDeviceFactory(api, config.device_sn).create_device()
+        if device is None:
+            raise RuntimeError("could not create the MQTT device object")
         executor = ActionExecutor(config, control_client=LibraryActionClient(device))
         return executor.execute(action, params, actor="cli", confirm=confirm)
 
