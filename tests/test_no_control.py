@@ -1,10 +1,15 @@
 import asyncio
 import logging
 import os
+import tempfile
 import unittest
 from unittest import mock
 
 from solix2nut.config import Config
+from solix2nut.credential_store import (
+    parse_env_file,
+    save_credentials,
+)
 from solix2nut.poller import Poller
 from solix2nut.state import PollerState
 from solix2nut.store import InfluxDBStore
@@ -80,6 +85,62 @@ class NoControlTest(unittest.TestCase):
             await asyncio.sleep(0.2)
             poller.stop()
             await asyncio.wait_for(task, timeout=5)
+
+    def test_store_only_credentials_reach_poller_loop(self):
+        # Regression: credentials saved via the settings UI live only
+        # in the encrypted store (never in os.environ). The run loop
+        # re-reads config itself, so it must apply the store overlay
+        # or it waits for credentials forever despite a valid save.
+        with tempfile.TemporaryDirectory() as tmp:
+            env_path = os.path.join(tmp, ".env")
+            store_path = os.path.join(tmp, "credentials.enc")
+            with open(env_path, "w", encoding="utf-8") as fh:
+                fh.write("SETTINGS_UI=true\n")
+            save_credentials(env_path, store_path, {
+                "ANKER_EMAIL": "fake-owner@example.invalid",
+                "ANKER_PASSWORD": "fake-anker-password-123",
+                "ANKER_COUNTRY": "SG",
+                "ANKER_DEVICE_SN": "FAKESERIAL0001",
+                "INFLUXDB_URL": "http://fake-influx:8086",
+                "INFLUXDB_TOKEN": "fake-influx-token-456",
+                "INFLUXDB_ORG": "fake-org",
+                "INFLUXDB_BUCKET": "fake-bucket",
+            })
+            key = parse_env_file(env_path).get("DECRYPTION_KEY", "")
+            self.assertTrue(key)
+            config = Config(influxdb_url="http://fake",
+                            influxdb_token="fake", influxdb_org="o",
+                            influxdb_bucket="b", min_interval_seconds=0)
+            store = RecordingStore(config)
+            poller = Poller(config, store, PollerState())
+            feeds = []
+
+            def factory(poller_obj, stop_event):
+                feed = StubAnkerFeed(poller_obj.handle_reading)
+                feeds.append(feed)
+
+                class Adapter:
+                    async def start(self):
+                        await feed.start()
+                return Adapter()
+
+            poller._adapter_factory = factory
+            env_patch = {"ANKER_EMAIL": "", "ANKER_PASSWORD": "",
+                         "ANKER_DEVICE_SN": "",
+                         "DECRYPTION_KEY": key,
+                         "CREDENTIALS_STORE_FILE": store_path,
+                         "SETTINGS_ENV_FILE": env_path}
+
+            async def _run():
+                with mock.patch.dict(os.environ, env_patch):
+                    task = asyncio.create_task(poller.run_forever())
+                    await asyncio.sleep(0.2)
+                    poller.stop()
+                    await asyncio.wait_for(task, timeout=5)
+
+            asyncio.run(_run())
+            self.assertTrue(feeds)
+            self.assertTrue(store.lines)
 
     def test_adapter_source_contains_no_control_calls(self):
         root = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))

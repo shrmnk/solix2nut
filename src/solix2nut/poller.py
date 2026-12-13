@@ -147,8 +147,13 @@ class Poller:
     async def _run_loop(self):
         logged_waiting = False
         while not self._stop_event.is_set():
-            from .config import load_config
+            from .config import apply_encrypted_credentials, load_config
             current = load_config()
+            # The encrypted credential store is the source of truth
+            # after a settings-UI save: load_config() alone reads only
+            # os.environ, so without this overlay the loop would wait
+            # for credentials forever despite a readable store.
+            apply_encrypted_credentials(current)
             if not current.credentials_configured:
                 if not logged_waiting:
                     LOGGER.info("Waiting for credentials: ANKER_EMAIL, "
