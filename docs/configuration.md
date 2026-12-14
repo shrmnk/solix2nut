@@ -30,6 +30,7 @@ shapes with placeholders only — never real values.
 | `POLLER_MIN_INTERVAL_SECONDS` | No | `60` | `60` | Sampling cap: at most one row per this interval; changes inside it coalesce. |
 | `POLLER_HEARTBEAT_SECONDS` | No | `900` | `900` | Emit the latest reading even unchanged after this long without a write. |
 | `POLLER_BUFFER_MAX_POINTS` | No | `1000` | `1000` | Bounded write buffer when InfluxDB is unreachable; oldest dropped past the bound, drops counted/logged. |
+| `SOLIX_TRIGGER_INTERVAL_SECONDS` | No | `240` | `240` | Gated realtime-trigger cadence (ADR 0018): re-send the library's realtime trigger every N seconds while subscribed, so the station keeps publishing. `0` disables (subscribe-only silence). The trigger timeout sent is the interval clamped to 30–600s. |
 | `API_HOST` | No | `127.0.0.1` | `127.0.0.1` | Bind address for the HTTP API (localhost-only by default). The Docker image sets `0.0.0.0` explicitly, scoped to the container; never set `0.0.0.0` on a bare host install without an explicit decision. |
 | `API_PORT` | No | `8080` | `8080` | HTTP API port. |
 | `API_TOKEN` | For API use | (empty) | `<long random token>` | Bearer token required on EVERY API endpoint. Empty = every request denied (401). Pick a long random value; it is not the InfluxDB token. |

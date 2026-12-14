@@ -186,6 +186,14 @@ class Config:
     heartbeat_seconds: int = 900
     buffer_max_points: int = 1000
 
+    # --- Gated realtime trigger (ADR 0018, Sherman-authorised) ---
+    # The station publishes realtime data mainly while a realtime
+    # trigger is active (~5-min timeout, as when the Anker app is
+    # open). The adapter re-sends the library's realtime_trigger
+    # publish every trigger_interval_seconds while subscribed; 0
+    # disables it (subscribe-only silence). Default 240s.
+    trigger_interval_seconds: int = 240
+
     api_host: str = "127.0.0.1"
     api_port: int = 8080
     api_token: str = ""
@@ -242,6 +250,10 @@ class Config:
     settings_env_file: str = ""
 
     @property
+    def trigger_enabled(self):
+        return self.trigger_interval_seconds > 0
+
+    @property
     def credentials_configured(self):
         return bool(self.anker_email and self.anker_password and self.device_sn)
 
@@ -282,6 +294,7 @@ class Config:
             "influx_configured": self.influx_configured,
             "retention_days": self.retention_days,
             "min_interval_seconds": self.min_interval_seconds,
+            "trigger_interval_seconds": self.trigger_interval_seconds,
             "api_port": self.api_port,
             "api_token_configured": bool(self.api_token),
             "webhooks_enabled": self.webhooks_enabled,
@@ -338,6 +351,8 @@ def load_config(env=None):
         min_interval_seconds=_int_env(env, "POLLER_MIN_INTERVAL_SECONDS", 60),
         heartbeat_seconds=_int_env(env, "POLLER_HEARTBEAT_SECONDS", 900),
         buffer_max_points=_int_env(env, "POLLER_BUFFER_MAX_POINTS", 1000),
+        trigger_interval_seconds=max(
+            0, _int_env(env, "SOLIX_TRIGGER_INTERVAL_SECONDS", 240)),
         api_host=str(env.get("API_HOST", "") or "127.0.0.1").strip(),
         api_port=_int_env(env, "API_PORT", 8080),
         api_token=str(env.get("API_TOKEN", "") or ""),

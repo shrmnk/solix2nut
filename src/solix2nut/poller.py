@@ -68,6 +68,17 @@ class Poller:
         self.relay = RelayPublisher(config)
         self._adapter_factory = adapter_factory
         self._stop_event = asyncio.Event()
+        self._first_reading_logged = False
+        self._first_write_logged = False
+
+    def _note_first_write(self):
+        """One INFO line for the first successful InfluxDB write per
+        process start; steady-state writes stay silent (ADR 0018
+        observability: log silence must not hide a working stream)."""
+        if not self._first_write_logged:
+            self._first_write_logged = True
+            LOGGER.info("First InfluxDB write succeeded (further "
+                        "writes are not logged at INFO)")
 
     def tags(self):
         return {"device_sn": self.config.device_sn,
@@ -77,6 +88,10 @@ class Poller:
         """Handle one decoded MQTT reading. Returns True if a row was emitted."""
         now = time.time() if timestamp_seconds is None else timestamp_seconds
         self.state.note_mqtt_message(at=now)
+        if not self._first_reading_logged:
+            self._first_reading_logged = True
+            LOGGER.info("First MQTT reading received from station "
+                        "(further readings are not logged at INFO)")
         fields = normalize_reading(raw)
         if not fields:
             return False
@@ -99,6 +114,7 @@ class Poller:
             return False
         if self.store.write_lines([line]):
             self.state.note_write(at=now)
+            self._note_first_write()
             self._flush_buffer()
         else:
             self.buffer.append(line)
@@ -115,6 +131,7 @@ class Poller:
         lines = self.buffer.drain()
         if self.store.write_lines(lines):
             self.state.note_write()
+            self._note_first_write()
         else:
             self.buffer.restore(lines)
             self.state.note_buffer(len(self.buffer), self.buffer.dropped, 1)

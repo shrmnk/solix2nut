@@ -174,8 +174,14 @@ or tailnet-only; never expose it publicly.
 
 - **No control commands in the default mode.** The poller subscribes and
   records only. It never sends control commands to the station, and it
-  never uses the library's realtime-trigger / status-request publishes.
-  Actions exist only behind the explicit gate in [docs/actions.md](docs/actions.md),
+  never uses the library's status-request publish. ONE exception,
+  authorised in [ADR 0018](docs/decisions/0018-gated-realtime-trigger.md):
+  the poller re-sends the library's realtime-trigger publish on a fixed
+  interval (default 240s, `SOLIX_TRIGGER_INTERVAL_SECONDS=0` disables)
+  because the station otherwise publishes almost nothing unless the
+  Anker app is open. The trigger changes no setting; it only asks the
+  station to keep publishing realtime data. Actions exist only behind
+  the explicit gate in [docs/actions.md](docs/actions.md),
   and the MCP server never exposes them.
 - **No shutdown.** There is no shutdown/powerdown logic in this build.
   When NUT output mode is on, NUT/`upsmon` owns shutdown; the daemon's

@@ -22,8 +22,13 @@ The verified v3.9.2 surface used here is:
   ``ac_output_power``, ``working_status``, ...) and
   ``get_combined_cache()``, plus ``is_subscribed()`` / ``is_connected()``
   / ``is_passive()``. Control entry points (the ``set_*`` methods, the
-  realtime trigger, the status request, ``run_command``) are never
-  called by this module; see ``NEVER_CALL`` and the no-control tests.
+  status request, ``run_command``) are never called by this module;
+  see ``NEVER_CALL`` and the no-control tests. The ONE exception is
+  the session-level ``realtime_trigger`` publish, called ONLY from
+  ``_send_trigger`` (the single choke point) on a fixed interval
+  while subscribed -- the gated realtime trigger of ADR 0018,
+  Sherman-authorised 14 Dec 2026, without which the station
+  publishes almost nothing (see below).
 - Subscription and delivery are session-level, on the API object:
 
   1. ``await api.update_sites()`` then ``await api.get_bind_devices()``
@@ -57,10 +62,17 @@ The verified v3.9.2 surface used here is:
      the MQTT data from the device cache, and drops the update
      callback, so a later restart never reads stale data as fresh.
 
-Without a realtime trigger or status request the poller sees only the
-slower unsolicited messages the device already emits (plus whatever the
-Anker app itself triggers). That cadence is documented honestly in the
-README; this poller does not manufacture a faster cadence.
+Without a realtime trigger the poller sees only the slower
+unsolicited messages the device already emits (plus whatever the
+Anker app itself triggers). That cadence -- silent for over an hour
+on the live 0.4.0 deployment -- is why ADR 0018 authorises ONE
+gated exception: the adapter re-sends the library's realtime
+trigger every ``SOLIX_TRIGGER_INTERVAL_SECONDS`` (default 240s,
+0 disables) while subscribed, mimicking the app-open trigger the
+maintainer documents. The trigger authorises the next ``timeout``
+seconds of realtime publication (clamped to the library's 30-600s
+command range); it changes no device setting and carries no
+control payload beyond "publish realtime data".
 
 Failure behaviour: setup failures (device not found, passive device,
 no MQTT session, subscribe error, authentication failure) raise
@@ -80,6 +92,7 @@ writer / health endpoint, never as fresh-looking data.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import inspect
 import logging
 
@@ -90,8 +103,14 @@ LOGGER = logging.getLogger(__name__)
 # ("publish" is a session-level control path; the device has no such
 # method in v3.9.2, but the name stays listed so a future drift that
 # reintroduces a publish call is caught by the source scan.)
+# EXCEPTION (ADR 0018, Sherman-authorised 14 Dec 2026): the
+# session-level ``realtime_trigger`` IS called -- but ONLY from
+# ``_send_trigger``, the single choke point, on a fixed interval while
+# subscribed. ``status_request`` (the other trigger-shaped publish)
+# stays forbidden: the A1763 supports realtime_trigger and needs no
+# status request, and no other publish of any kind is allowed.
 NEVER_CALL = (
-    "publish", "realtime_trigger", "status_request", "message_poller",
+    "publish", "status_request", "message_poller",
     "run_command", "set_ac_output_switch", "set_ac_charge_limit",
 )
 
@@ -119,6 +138,7 @@ class AnkerClientAdapter:
         self.stop_event = stop_event or asyncio.Event()
         self._device = None
         self._api = None
+        self._trigger_logged_first = False
 
     async def start(self):
         """Connect, subscribe, and block until stop_event is set."""
@@ -163,6 +183,16 @@ class AnkerClientAdapter:
                 self._subscribe(mqtt_session, device_info)
                 LOGGER.info("Subscribed (subscribe-only) to station "
                             "MQTT stream")
+                trigger_task = None
+                interval = self._trigger_interval()
+                if interval > 0:
+                    LOGGER.info(
+                        "Realtime trigger enabled: sending every %ds "
+                        "(timeout %ds); set "
+                        "SOLIX_TRIGGER_INTERVAL_SECONDS=0 to disable",
+                        interval, self._trigger_timeout(interval))
+                    trigger_task = asyncio.create_task(
+                        self._trigger_loop(mqtt_session, device_info))
             except AnkerAdapterError:
                 self._stop_session(api)
                 raise
@@ -178,7 +208,87 @@ class AnkerClientAdapter:
             try:
                 await self.stop_event.wait()
             finally:
+                if trigger_task is not None:
+                    trigger_task.cancel()
+                    with contextlib.suppress(asyncio.CancelledError):
+                        await trigger_task
                 self._stop_session(api)
+
+    def _trigger_interval(self):
+        """Realtime-trigger cadence in seconds; 0 disables the trigger."""
+        try:
+            interval = int(
+                getattr(self.config, "trigger_interval_seconds", 240) or 0)
+        except (TypeError, ValueError):
+            interval = 240
+        return max(0, interval)
+
+    @staticmethod
+    def _trigger_timeout(interval):
+        """Trigger authorisation window, clamped to the library's
+        command range (30-600s; see CMD_REALTIME_TRIGGER)."""
+        return max(30, min(600, interval))
+
+    async def _trigger_loop(self, mqtt_session, device_info):
+        """Re-send the realtime trigger while subscribed (ADR 0018).
+
+        Fires immediately, then every interval. A failed send is
+        logged and retried after the normal interval -- never a tight
+        loop, never fatal to the stream. The loop ends when the stop
+        event is set or the session has no realtime_trigger method
+        (library drift: disable loudly rather than guessing).
+        """
+        trigger = getattr(mqtt_session, "realtime_trigger", None)
+        if not callable(trigger):
+            LOGGER.error("Realtime trigger unavailable: MQTT session "
+                         "has no realtime_trigger method; trigger "
+                         "disabled, stream stays subscribe-only")
+            return
+        interval = self._trigger_interval()
+        while not self.stop_event.is_set():
+            if self._session_connected(mqtt_session):
+                self._send_trigger(mqtt_session, device_info)
+            else:
+                LOGGER.debug("Skipping realtime trigger: MQTT session "
+                             "not connected")
+            try:
+                await asyncio.wait_for(self.stop_event.wait(),
+                                       timeout=interval)
+            except asyncio.TimeoutError:
+                pass
+
+    def _send_trigger(self, mqtt_session, device_info):
+        """THE single choke point for realtime_trigger (ADR 0018).
+
+        The only place in this codebase that calls the library's
+        realtime_trigger publish: one trigger authorising the device
+        to publish realtime data for the next ``timeout`` seconds. It
+        changes no device setting and carries no control payload.
+        Every attempt is audit-logged at DEBUG; the first success is
+        logged at INFO. Failures are logged and never raised: a failed
+        trigger must not kill the stream.
+        """
+        interval = self._trigger_interval()
+        timeout = self._trigger_timeout(interval)
+        LOGGER.debug("Realtime trigger audit: sending (interval=%ds "
+                     "timeout=%ds)", interval, timeout)
+        try:
+            resp = mqtt_session.realtime_trigger(deviceDict=device_info,
+                                                 timeout=timeout)
+        except Exception as exc:
+            LOGGER.warning("Realtime trigger failed (%s); will retry "
+                           "in %ds", type(exc).__name__, interval)
+            return False
+        if getattr(resp, "rc", 0):
+            LOGGER.warning("Realtime trigger not accepted by MQTT "
+                           "client (rc=%s); will retry in %ds",
+                           getattr(resp, "rc", "?"), interval)
+            return False
+        if not self._trigger_logged_first:
+            self._trigger_logged_first = True
+            LOGGER.info("First realtime trigger sent (timeout %ds); "
+                        "station should publish realtime data", timeout)
+        return True
 
     def _lookup_device(self, api):
         devices = getattr(api, "devices", None) or {}

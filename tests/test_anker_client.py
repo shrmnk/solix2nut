@@ -19,6 +19,10 @@ slipped through. These fakes reproduce the verified v3.9.2 shape:
   update; ``device.get_status()`` returns the MQTT data cache
 - ``session.subscribe(topic)`` on the session, topic
   ``dt/<app>/<pn>/<sn>/#``; error code 0 on success
+- ``session.realtime_trigger(deviceDict, timeout, ...)`` is the ONE
+  gated publish (ADR 0018): the fake records it; ``status_request``
+  exists on the fake only as a recorder proving it is never called
+  (the A1763 needs no status request)
 - ``api.stopMqttSession()`` on shutdown
 
 No test here touches a real Anker account, broker, or network. The
@@ -53,6 +57,13 @@ class _FakeClientSession:
         return False
 
 
+class _FakePublishInfo:
+    """Mimics paho.mqtt.client.MQTTMessageInfo (rc 0 = accepted)."""
+
+    def __init__(self, rc=0):
+        self.rc = rc
+
+
 class _FakeMqttSession:
     """Mimics AnkerSolixMqttSession (mqtt.py) subscription behaviour."""
 
@@ -63,6 +74,9 @@ class _FakeMqttSession:
         self.subscribe_calls = []
         self.subscribe_error = 0
         self.publish_calls = []
+        self.trigger_calls = []
+        self.status_request_calls = []
+        self.trigger_error = None
         self.mqtt_info = {"app_name": "fakeapp"}
 
     def get_topic_prefix(self, deviceDict=None, publish=False):
@@ -88,6 +102,26 @@ class _FakeMqttSession:
 
     def publish(self, *args, **kwargs):
         self.publish_calls.append((args, kwargs))
+
+    def realtime_trigger(self, deviceDict=None, timeout=300,
+                         wait_for_publish=0):
+        """Mimics AnkerSolixMqttSession.realtime_trigger (mqtt.py).
+
+        Real signature: (deviceDict, timeout=TRIGGER_TIMEOUT_DEF=300,
+        wait_for_publish=0). Records the call; raises trigger_error
+        when set, to exercise the adapter's failure containment.
+        """
+        if self.trigger_error is not None:
+            raise self.trigger_error
+        self.trigger_calls.append({
+            "device_sn": (deviceDict or {}).get("device_sn"),
+            "timeout": timeout,
+        })
+        return _FakePublishInfo(rc=0)
+
+    def status_request(self, *args, **kwargs):
+        """Recorder only: the adapter must never call this."""
+        self.status_request_calls.append((args, kwargs))
 
     def deliver(self, device_sn, values):
         """Simulate one decoded MQTT message arriving for a device.
@@ -329,6 +363,105 @@ class AnkerClientAdapterTest(unittest.TestCase):
             await asyncio.wait_for(task, timeout=5)
             self.assertEqual(api.stop_calls, 1)
             self.assertFalse(session.is_connected())
+
+        asyncio.run(scenario())
+
+    def _config_with_trigger(self, interval):
+        config = self._config()
+        config.trigger_interval_seconds = interval
+        return config
+
+    async def _wait_for_trigger(self, api, timeout=1.0):
+        for _ in range(100):
+            session = api.mqttsession
+            if session is not None and session.trigger_calls:
+                return session
+            await asyncio.sleep(timeout / 100)
+        self.fail("adapter did not send a realtime trigger")
+
+    def test_trigger_fires_immediately_then_repeats(self):
+        async def scenario():
+            received = []
+            stop_event = asyncio.Event()
+            adapter = AnkerClientAdapter(
+                self._config_with_trigger(1), received.append, stop_event)
+            task, api = await self._run_until_subscribed(adapter, stop_event)
+            session = await self._wait_for_trigger(api)
+            await asyncio.sleep(2.2)
+            # Immediate fire + repeats every 1s; timeout clamped to
+            # the 30s command minimum. No other publish of any kind.
+            self.assertGreaterEqual(len(session.trigger_calls), 2)
+            for call in session.trigger_calls:
+                self.assertEqual(call["device_sn"], "TESTSN0000")
+                self.assertEqual(call["timeout"], 30)
+            self.assertEqual(session.publish_calls, [])
+            self.assertEqual(session.status_request_calls, [])
+            count = len(session.trigger_calls)
+            stop_event.set()
+            await asyncio.wait_for(task, timeout=5)
+            await asyncio.sleep(0.2)
+            self.assertEqual(len(session.trigger_calls), count)
+            self.assertEqual(api.stop_calls, 1)
+
+        asyncio.run(scenario())
+
+    def test_trigger_timeout_clamped_to_command_range(self):
+        async def scenario():
+            stop_event = asyncio.Event()
+            adapter = AnkerClientAdapter(
+                self._config_with_trigger(900), lambda raw: None,
+                stop_event)
+            task, api = await self._run_until_subscribed(adapter, stop_event)
+            session = await self._wait_for_trigger(api)
+            # Re-send cadence stays 900s, but the timeout sent is
+            # clamped to the library's 600s command maximum.
+            self.assertEqual(session.trigger_calls[0]["timeout"], 600)
+            stop_event.set()
+            await asyncio.wait_for(task, timeout=5)
+
+        asyncio.run(scenario())
+
+    def test_trigger_disabled_when_interval_zero(self):
+        async def scenario():
+            stop_event = asyncio.Event()
+            adapter = AnkerClientAdapter(
+                self._config_with_trigger(0), lambda raw: None, stop_event)
+            task, api = await self._run_until_subscribed(adapter, stop_event)
+            await asyncio.sleep(0.3)
+            self.assertEqual(api.mqttsession.trigger_calls, [])
+            stop_event.set()
+            await asyncio.wait_for(task, timeout=5)
+
+        asyncio.run(scenario())
+
+    def test_trigger_failure_does_not_kill_stream(self):
+        async def scenario():
+            orig = _FakeMqttSession.realtime_trigger
+
+            def boom(self, deviceDict=None, timeout=300, wait_for_publish=0):
+                raise RuntimeError("trigger boom")
+
+            _FakeMqttSession.realtime_trigger = boom
+            try:
+                received = []
+                stop_event = asyncio.Event()
+                adapter = AnkerClientAdapter(
+                    self._config_with_trigger(1), received.append,
+                    stop_event)
+                task, api = await self._run_until_subscribed(
+                    adapter, stop_event)
+                await asyncio.sleep(1.5)
+                # Stream survives repeated trigger failures: readings
+                # still arrive and the task is still blocked on stop.
+                api.mqttsession.deliver("TESTSN0000", {
+                    "battery_soc": 62, "ac_input_power": 0,
+                    "ac_output_power": 150, "working_status": 1})
+                self.assertEqual(len(received), 1)
+                self.assertFalse(task.done())
+                stop_event.set()
+                await asyncio.wait_for(task, timeout=5)
+            finally:
+                _FakeMqttSession.realtime_trigger = orig
 
         asyncio.run(scenario())
 

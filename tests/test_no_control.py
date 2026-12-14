@@ -2,6 +2,7 @@ import asyncio
 import logging
 import os
 import tempfile
+import time
 import unittest
 from unittest import mock
 
@@ -86,6 +87,51 @@ class NoControlTest(unittest.TestCase):
             poller.stop()
             await asyncio.wait_for(task, timeout=5)
 
+    def test_first_reading_and_first_write_logged_once(self):
+        # ADR 0018 observability: the first reading and first write
+        # each log exactly one INFO line per process start, so a
+        # working stream is provable from logs without per-reading
+        # spam. Two readings spaced past the 1s sampler floor both
+        # emit, but the first-lines must appear once each.
+        config = Config(device_sn="TESTSN0000", influxdb_url="http://fake",
+                        influxdb_token="t", influxdb_org="o",
+                        influxdb_bucket="b", min_interval_seconds=0)
+        store = RecordingStore(config)
+        poller = Poller(config, store, PollerState())
+        feeds = []
+
+        class SpacedFeed:
+            def __init__(self, on_reading):
+                self.on_reading = on_reading
+
+            async def start(self):
+                base = time.time()
+                self.on_reading(
+                    {"battery_soc": 62, "ac_input_power": 0,
+                     "ac_output_power": 150, "working_status": 1},
+                    timestamp_seconds=base)
+                self.on_reading(
+                    {"battery_soc": 61, "ac_input_power": 0,
+                     "ac_output_power": 150, "working_status": 1},
+                    timestamp_seconds=base + 2)
+
+        def factory(poller_obj, stop_event):
+            feed = SpacedFeed(poller_obj.handle_reading)
+            feeds.append(feed)
+
+            class Adapter:
+                async def start(self):
+                    await feed.start()
+            return Adapter()
+
+        poller._adapter_factory = factory
+        with self.assertLogs("solix2nut.poller", level="INFO") as logs:
+            asyncio.run(self._run_once(poller))
+        combined = "\n".join(logs.output)
+        self.assertEqual(combined.count("First MQTT reading received"), 1)
+        self.assertEqual(combined.count("First InfluxDB write succeeded"), 1)
+        self.assertEqual(len(store.lines), 2)
+
     def test_store_only_credentials_reach_poller_loop(self):
         # Regression: credentials saved via the settings UI live only
         # in the encrypted store (never in os.environ). The run loop
@@ -147,10 +193,19 @@ class NoControlTest(unittest.TestCase):
         path = os.path.join(root, "src", "solix2nut", "anker_client.py")
         with open(path, encoding="utf-8") as fh:
             source = fh.read()
-        for forbidden in ("publish(", "realtime_trigger(", "status_request(",
+        for forbidden in ("publish(", "status_request(",
                           "message_poller(", "run_command(", ".set_"):
             self.assertNotIn(forbidden, source,
                              "forbidden control call present: " + forbidden)
+        # ADR 0018 exception: realtime_trigger may appear EXACTLY once,
+        # inside _send_trigger (the single choke point), nowhere else.
+        self.assertEqual(source.count("realtime_trigger("), 1,
+                         "realtime_trigger must be called only from "
+                         "_send_trigger")
+        start = source.index("def _send_trigger")
+        end = source.index("\n    def ", start + 1)
+        self.assertIn("realtime_trigger(",
+                      source[start:end])
 
 
 class NoCredentialStartupTest(unittest.TestCase):

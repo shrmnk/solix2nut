@@ -83,6 +83,38 @@ class LibrarySurfaceTest(unittest.TestCase):
             self.assertTrue(
                 callable(getattr(AnkerSolixMqttSession, name, None)), name)
 
+    def test_mqtt_session_trigger_surface(self):
+        # ADR 0018: the gated trigger calls the session's
+        # realtime_trigger(deviceDict, timeout, wait_for_publish).
+        # Verified against the installed v3.9.2: timeout defaults to
+        # TRIGGER_TIMEOUT_DEF (300); the command range is 30-600s.
+        from anker_solix_api.apitypes import SolixDefaults
+        from anker_solix_api.mqtt import AnkerSolixMqttSession
+        from anker_solix_api.mqttcmdmap import (
+            COMMAND_LIST,
+            COMMAND_NAME,
+            SolixMqttCommands,
+        )
+        from anker_solix_api.mqttmap import SOLIXMQTTMAP
+
+        params = inspect.signature(
+            AnkerSolixMqttSession.realtime_trigger).parameters
+        self.assertEqual(list(params),
+                         ["self", "deviceDict", "timeout",
+                          "wait_for_publish"])
+        self.assertEqual(params["timeout"].default, 300)
+        self.assertEqual(SolixDefaults.TRIGGER_TIMEOUT_DEF, 300)
+        self.assertTrue(callable(
+            getattr(AnkerSolixMqttSession, "status_request", None)))
+        # The A1763 map offers realtime_trigger and no status_request:
+        # the trigger is the right (and only) trigger-shaped publish.
+        offered = set()
+        for message in SOLIXMQTTMAP["A1763"].values():
+            offered.add(message.get(COMMAND_NAME))
+            offered.update(message.get(COMMAND_LIST) or [])
+        self.assertIn(SolixMqttCommands.realtime_trigger, offered)
+        self.assertNotIn(SolixMqttCommands.status_request, offered)
+
     def test_error_classes(self):
         from anker_solix_api import errors
 

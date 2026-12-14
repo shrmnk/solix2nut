@@ -42,14 +42,17 @@ default extraction decodes messages into the device cache; it
 registers an update callback that reads `device.get_status()` on
 each new-values update, and subscribes the session to the station's
 `dt/<app>/<pn>/<sn>/#` topic. It never calls the publish /
-realtime-trigger / status-request / command paths and never calls
-any `set_*` method. Connecting and subscribing alone sends no
-control command.
+status-request / command paths and never calls any `set_*` method.
+The ONE publish it sends is the gated realtime trigger of
+[ADR 0018](decisions/0018-gated-realtime-trigger.md), from a single
+choke point, on a fixed interval while subscribed. Connecting and
+subscribing alone sends no control command.
 
 Without an active realtime trigger, the poller sees only the slower
 unsolicited messages the device already emits (plus whatever the Anker app
-itself triggers). That cadence is a property of the subscribe-only design
-and is stated honestly here rather than manufactured with status requests.
+itself triggers). That cadence -- silent for over an hour on the live
+0.4.0 deployment -- is why ADR 0018 authorises re-sending the trigger
+every `SOLIX_TRIGGER_INTERVAL_SECONDS` (default 240s, 0 disables).
 Staleness handling for the NUT output is defined against the last *decoded*
 reading for exactly this reason (see [nut.md](nut.md)).
 
