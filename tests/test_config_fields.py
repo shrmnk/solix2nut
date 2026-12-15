@@ -13,6 +13,24 @@ class ConfigTest(unittest.TestCase):
         self.assertFalse(config.webhooks_enabled)
         self.assertFalse(config.ha_enabled)
 
+    def test_trigger_interval_default_and_disable(self):
+        # ADR 0018: default 240s, on by default; 0 disables; negative
+        # clamps to 0; garbage falls back to the default.
+        self.assertEqual(load_config({}).trigger_interval_seconds, 240)
+        self.assertTrue(load_config({}).trigger_enabled)
+        self.assertEqual(
+            load_config({"SOLIX_TRIGGER_INTERVAL_SECONDS": "0"})
+            .trigger_interval_seconds, 0)
+        self.assertFalse(
+            load_config({"SOLIX_TRIGGER_INTERVAL_SECONDS": "0"})
+            .trigger_enabled)
+        self.assertEqual(
+            load_config({"SOLIX_TRIGGER_INTERVAL_SECONDS": "-5"})
+            .trigger_interval_seconds, 0)
+        self.assertEqual(
+            load_config({"SOLIX_TRIGGER_INTERVAL_SECONDS": "abc"})
+            .trigger_interval_seconds, 240)
+
     def test_dotenv_parser(self):
         parsed = parse_dotenv_text(
             "# comment\nA=1\nB=\"quoted value\"\nexport C=3\n")

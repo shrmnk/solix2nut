@@ -1,6 +1,8 @@
 # Security
 
 - [Secret handling](#secret-handling)
+- [Encrypted credential store](#encrypted-credential-store)
+- [Settings UI threat notes](#settings-ui-threat-notes)
 - [The library authcache](#the-library-authcache)
 - [Token-auth API threat notes](#token-auth-api-threat-notes)
 - [NUT exposure](#nut-exposure)
@@ -20,6 +22,50 @@
   never had any of them and never invented one.
 - The API token and the InfluxDB token are different tokens with
   different scopes. Do not reuse one for the other.
+
+## Encrypted credential store
+
+- Credentials saved via the settings UI live in one Fernet blob
+  (`CREDENTIALS_STORE_FILE`, default `data/credentials.enc`, chmod
+  600, atomic writes) keyed by `DECRYPTION_KEY` in `.env`. The store
+  holds the Anker email/password/country/serial and the InfluxDB
+  URL/token/org/bucket — all of them, not just the two secrets.
+- The key and the ciphertext live on the same box. The `.env` file's
+  chmod 600 is the protection for the key: anyone who can read
+  `.env` can decrypt the store. The encryption protects against
+  store-file, backup, and repo leaks — not against `.env`
+  disclosure. Back up `.env` (key) alongside the store; rotating or
+  losing the key orphans the store and requires re-entry.
+- A present-but-undecryptable store (missing/wrong key, tampered
+  blob) fails closed to no credentials. Tampering is detected by
+  Fernet authentication; there is no plaintext fallback in that
+  state. Legacy plaintext `.env` fields still load with a loud
+  warning and are migrated + blanked by the next settings save;
+  after migration the `.env` must never again contain the raw
+  Anker password or raw InfluxDB token.
+- The store is decrypted once at startup, into memory only. No
+  credential value is ever logged, returned, or displayed — the
+  settings UI and status endpoint carry presence booleans only.
+
+## Settings UI threat notes
+
+- The settings page is a credential-entry surface: it accepts the
+  Anker password and the InfluxDB token over HTTP. It is off by
+  default (`SETTINGS_UI` exactly `true`), token-authenticated on
+  every route, and must stay localhost-only or tailnet-only via
+  Tailscale Serve. **Never** expose it via Funnel or any public
+  route. Turn it off immediately after saving (the page warns and
+  offers the off-switch once all three Anker fields are set).
+- `POST /restart` shares the settings-UI gate (not the actions
+  gate) and requires an explicit confirmation + optional reason.
+  It exits the process; a supervisor must bring it back. It is
+  never exposed via MCP, and the restart reason is the only
+  free-text field on the page (capped, control characters
+  rejected, recorded in the lifecycle event only).
+- The page has no JavaScript and no external resources, so there
+  is no script-injection surface beyond the rendered presence
+  indicators (all dynamic text is HTML-escaped; no stored value
+  is ever rendered).
 
 ## The library authcache
 

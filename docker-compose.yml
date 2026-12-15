@@ -76,3 +76,13 @@ services:
     # Both are env-only (RELAY_* / HA_MQTT_* in .env). No extra service or
     # network is needed here; the poller connects outbound to the broker
     # you configure. Nothing is hardcoded to any broker.
+    # --- Optional: settings UI (opt-in, OFF by default) ---
+    # SETTINGS_UI=true in .env enables GET /settings (token auth). The
+    # UI writes the .env file and the encrypted store, so it needs the
+    # .env file bind-mounted read/write into the container (add
+    # `- ./.env:/app/.env:rw` to the volumes list above) in addition
+    # to the ./data mount, which already holds the store
+    # (data/credentials.enc). Keep the page localhost- or tailnet-only;
+    # never expose it publicly. Turn it off after saving (see
+    # docs/settings-ui.md). The flag travels via env_file; the mount
+    # only exists so saves can persist.

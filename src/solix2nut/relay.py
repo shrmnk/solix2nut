@@ -53,6 +53,7 @@ def relay_topics(prefix, node_id):
         "telemetry": "{}/{}/telemetry".format(prefix, node),
         "latest": "{}/{}/latest".format(prefix, node),
         "raw": "{}/{}/raw".format(prefix, node),
+        "status": "{}/{}/status".format(prefix, node),
     }
 
 
@@ -157,7 +158,35 @@ class RelayPublisher:
             pass
         return client
 
+    def publish_status(self, payload):
+        """Enqueue a lifecycle payload (online/restarting) for the
+        status topic only. Status items are never re-queued on
+        failure: they are informational and must not become a loop.
+        The status topic is telemetry/status only, never a command
+        topic, and its payloads never carry secrets."""
+        if not self.enabled:
+            return
+        item = {"status": dict(payload),
+                "timestamp": time.time()}
+        try:
+            self._queue.put_nowait(item)
+        except queue.Full:
+            try:
+                self._queue.get_nowait()
+            except queue.Empty:
+                pass
+            self.dropped += 1
+            try:
+                self._queue.put_nowait(item)
+            except queue.Full:
+                pass
+
     def _publish_one(self, item):
+        if "status" in item:
+            body = json.dumps(item["status"], sort_keys=True, default=str)
+            self._client.publish(self.topics["status"], body,
+                                 qos=self.qos, retain=False)
+            return
         payload = telemetry_payload(item["fields"], item["timestamp"],
                                     self.config.device_model)
         body = json.dumps(payload, sort_keys=True)
@@ -185,9 +214,11 @@ class RelayPublisher:
                     if self._client is None:
                         time.sleep(min(backoff, 30.0))
                         backoff = min(backoff * 2, 30.0)
-                        # Re-queue the item (bounded: drop oldest if full).
-                        self.publish_reading(item["fields"], item["timestamp"],
-                                             item["raw"])
+                        # Re-queue reading items (bounded: drop oldest if
+                        # full). Status items are dropped, never re-queued.
+                        if "fields" in item:
+                            self.publish_reading(item["fields"], item["timestamp"],
+                                                 item["raw"])
                         continue
                 backoff = 1.0
                 self._publish_one(item)
@@ -195,5 +226,6 @@ class RelayPublisher:
                 LOGGER.warning("MQTT relay publish failed (%s)",
                                type(exc).__name__)
                 self._client = None
-                self.publish_reading(item["fields"], item["timestamp"],
-                                     item["raw"])
+                if "fields" in item:
+                    self.publish_reading(item["fields"], item["timestamp"],
+                                         item["raw"])

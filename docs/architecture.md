@@ -29,18 +29,30 @@ same InfluxDB through the same query functions.
 
 ## Subscribe-only MQTT
 
-The poller uses `anker-solix-api` (pinned `v3.9.2`, git tag — no PyPI
-package exists) to log in with the owner account, enumerate sites/devices
-(reads only), obtain MQTT credentials from the cloud, and subscribe to the
-station's data topic. It uses subscribe + message callback with an empty
-trigger set. It never calls the publish / realtime-trigger / status-request
-/ command paths and never calls any `set_*` method. Connecting and
+The poller uses `anker-solix-api` (pinned `v3.9.2`, git tag -- no PyPI
+package exists) to log in with the owner account and enumerate
+sites/devices (reads only). The adapter (`anker_client.py`) imports
+`AnkerSolixApi` from `anker_solix_api.api` and the device factory from
+`anker_solix_api.mqtt_factory`: the package top level exports neither
+class, and a 0.1.0 build that imported from the top level silently
+never subscribed (fixed in ADR 0017; see
+[0017](decisions/0017-anker-adapter-v392-surface.md)). It starts the
+MQTT session with no custom message callback, so the library's
+default extraction decodes messages into the device cache; it
+registers an update callback that reads `device.get_status()` on
+each new-values update, and subscribes the session to the station's
+`dt/<app>/<pn>/<sn>/#` topic. It never calls the publish /
+status-request / command paths and never calls any `set_*` method.
+The ONE publish it sends is the gated realtime trigger of
+[ADR 0018](decisions/0018-gated-realtime-trigger.md), from a single
+choke point, on a fixed interval while subscribed. Connecting and
 subscribing alone sends no control command.
 
 Without an active realtime trigger, the poller sees only the slower
 unsolicited messages the device already emits (plus whatever the Anker app
-itself triggers). That cadence is a property of the subscribe-only design
-and is stated honestly here rather than manufactured with status requests.
+itself triggers). That cadence -- silent for over an hour on the live
+0.4.0 deployment -- is why ADR 0018 authorises re-sending the trigger
+every `SOLIX_TRIGGER_INTERVAL_SECONDS` (default 240s, 0 disables).
 Staleness handling for the NUT output is defined against the last *decoded*
 reading for exactly this reason (see [nut.md](nut.md)).
 
@@ -98,6 +110,13 @@ The poller never mutates retention at runtime. Downsampling for long
 ranges is done at read time (mean aggregation in the range query); there
 are no InfluxDB tasks or continuous queries in v1.
 
+A second measurement, `solix_event`, carries lifecycle events only:
+tag `type=online|restart`, string fields `event`/`reason`/`version`,
+boolean mode fields (`read_only`, `actions_enabled`). It is written
+best-effort on startup and before a `POST /restart`, never blocks
+either, and never carries secrets. See [settings-ui.md](settings-ui.md)
+and ADR 0015 in [decisions/](decisions/README.md).
+
 ## Shared read path
 
 `src/solix2nut/queries.py` is the ONE read path: `latest_reading()`,
@@ -112,7 +131,8 @@ counts) is kept in memory and exposed by the health endpoint only. It is
 deliberately NOT written as a second InfluxDB measurement: health rows
 would create data even when the station is silent, and last-write age is
 already derivable from the real measurement. A restart is visible as a
-gap in last-write age.
+gap in last-write age, with a `solix_event` lifecycle row (and a relay
+status message) explaining it — see the schema section above.
 
 ## Degradation and outages
 
@@ -140,6 +160,9 @@ gap in last-write age.
 src/solix2nut/
   cli.py          entry points: run / api / mcp / action / service / verify-nut
   config.py       env-only configuration + validation
+  credential_store.py  Fernet credential store + .env file maintenance
+  settings_ui.py  one gated settings page (no JS, no external resources)
+  lifecycle.py    online/restarting announcements (InfluxDB + relay status)
   anker_client.py subscribe-only cloud client (read-only by construction)
   field_map.py    A1763 MQTT field mapping + canonical aliases
   sampling.py     on-change + interval-cap sampling

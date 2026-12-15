@@ -149,6 +149,23 @@ class InfluxDBStore:
         self.bucket = config.influxdb_bucket
         self._request = request or _default_request
 
+    def refresh_from_config(self, config):
+        """Replace the InfluxDB endpoint/credentials snapshotted at
+        construction with the values from a freshly loaded Config.
+
+        The poller calls this once per loop iteration with the config
+        it just re-read (encrypted-store overlay applied), so a
+        settings-UI save reaches InfluxDB writes without a container
+        recreate. The device serial used for Flux queries follows the
+        same fresh config. Only endpoint/credential fields move: the
+        bounded write path and any queued state are unchanged.
+        """
+        self.url = config.influxdb_url
+        self.token = config.influxdb_token
+        self.org = config.influxdb_org
+        self.bucket = config.influxdb_bucket
+        self.set_device_sn(config.device_sn)
+
     @property
     def configured(self):
         return bool(self.url and self.token and self.org and self.bucket)

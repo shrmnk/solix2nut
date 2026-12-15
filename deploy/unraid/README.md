@@ -58,8 +58,33 @@ own values, never committed):
   in the repo. The token is operator-managed and never logged.
 - `API_TOKEN` (long random value) for the read-only API.
 
-Restart the container after editing `.env` (`docker restart
-solix2nut`).
+Restart the container after editing `.env` — but note the
+recreate-not-restart rule: `docker restart` does NOT re-read
+`--env-file`, so hand-edited `.env` changes need stop/remove/recreate
+(or re-applying the template). The one exception is credential keys
+written by the settings UI: a restarted process re-reads the `.env`
+file fresh for `DECRYPTION_KEY`/store path, so a settings-UI save +
+`POST /restart` (or `docker restart`) picks the new credentials up.
+See `docs/settings-ui.md` in the repo.
+
+## Settings UI (opt-in, off by default)
+
+The Unraid template ships `SETTINGS_UI` empty/off. To use the
+settings page: set `SETTINGS_UI=true`, add a path mapping for the
+`.env` file itself (host `/mnt/user/appdata/solix2nut/.env` →
+container `/app/.env`, read/write) so saves can persist, and
+recreate the container. The encrypted store lands in the existing
+`data/` mount (`data/credentials.enc`). Keep the page
+localhost/tailnet-only, turn it off from the page as soon as the
+credentials are saved, and do not add the flag to the template
+defaults — it stays empty/off there.
+
+Permissions: the image runs as non-root uid 10001, so the
+bind-mounted `.env` file and the `data/` directory must be writable
+by uid 10001 (for example `chown 10001` on both, keeping `.env`
+chmod 600 and `data/` chmod 700) — otherwise settings saves fail,
+because the app cannot write the store or the `.env` file. The
+poller itself needs no writes while waiting for credentials.
 
 ## NUT output (optional)
 

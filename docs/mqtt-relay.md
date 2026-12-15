@@ -27,6 +27,7 @@ hardcoded.
 anker/anker_solix_c1000/telemetry   one message per emitted reading (not retained)
 anker/anker_solix_c1000/latest      same payload (retained — only this topic retains)
 anker/anker_solix_c1000/raw         decoded-cache payload, only when RELAY_RAW_ENABLED=true (not retained)
+anker/anker_solix_c1000/status      lifecycle payloads: online on startup, restarting before a restart (not retained)
 ```
 
 Retained-message choice: only the `latest` topic retains, so a new
@@ -57,6 +58,27 @@ field names, documented as such:
 ```json
 {"battery_soc": 62, "ac_input_power": 0, "ac_output_power": 150}
 ```
+
+Status payload (lifecycle events — see [settings-ui.md](settings-ui.md)
+and ADR 0015). Published on startup (`online`) and before a
+`POST /restart` (`restarting`), best-effort, never blocking. No
+secrets, only mode/presence flags:
+
+```json
+{
+  "event": "restarting",
+  "timestamp": "2026-12-14T04:20:00Z",
+  "version": "0.1.0",
+  "read_only": true,
+  "actions_enabled": false,
+  "reason": "credentials saved"
+}
+```
+
+The `online` payload is the same shape without `reason`. Status
+messages are never re-queued on failure and never retained, so a
+subscriber sees them only while connected — the matching
+`solix_event` rows in InfluxDB are the durable record.
 
 ## Loop prevention and read-only direction
 
