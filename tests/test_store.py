@@ -82,5 +82,38 @@ class StoreAgainstFakeTest(unittest.TestCase):
         self.assertTrue(self.store.ping())
 
 
+class StoreRefreshTest(unittest.TestCase):
+    def test_refresh_from_config_replaces_endpoint_and_credentials(self):
+        old = Config(device_sn="OLDSN0000", influxdb_url="http://old:8086",
+                     influxdb_token="old-token", influxdb_org="old-org",
+                     influxdb_bucket="old-bucket")
+        store = InfluxDBStore(old)
+        store.set_device_sn("OLDSN0000")
+        request = store._request
+        self.assertTrue(store.configured)
+        new = Config(device_sn="NEWSN0000", influxdb_url="http://new:8086",
+                     influxdb_token="new-token", influxdb_org="new-org",
+                     influxdb_bucket="new-bucket")
+        store.refresh_from_config(new)
+        self.assertEqual(store.url, "http://new:8086")
+        self.assertEqual(store.token, "new-token")
+        self.assertEqual(store.org, "new-org")
+        self.assertEqual(store.bucket, "new-bucket")
+        self.assertEqual(store._current_sn(), "NEWSN0000")
+        self.assertTrue(store.configured)
+        self.assertIs(store._request, request)
+
+    def test_refresh_to_empty_clears_configured(self):
+        store = InfluxDBStore(Config(
+            device_sn="TESTSN0000", influxdb_url="http://fake",
+            influxdb_token="fake-token", influxdb_org="fake-org",
+            influxdb_bucket="fake-bucket"))
+        self.assertTrue(store.configured)
+        store.refresh_from_config(Config(device_sn="TESTSN0000"))
+        self.assertFalse(store.configured)
+        self.assertEqual(store.url, "")
+        self.assertEqual(store.token, "")
+
+
 if __name__ == "__main__":
     unittest.main()

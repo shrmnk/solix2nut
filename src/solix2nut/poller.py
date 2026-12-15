@@ -183,6 +183,20 @@ class Poller:
                     pass
                 continue
             logged_waiting = False
+            # Fresh config is authoritative for this iteration, not
+            # just the credentials gate above: the adapter and the
+            # InfluxDB store are built/refreshed from it, so a
+            # settings-UI save takes effect on the next loop iteration
+            # without a container recreate. (Previously the adapter
+            # was built from the startup-frozen self.config, so a
+            # rotated password kept failing login until a recreate --
+            # the 14 Dec 2026 login-10000 loop.) The sampler, webhook,
+            # HA, NUT and relay helpers keep their startup snapshots;
+            # only credentials + InfluxDB refresh here.
+            self.config = current
+            refresh = getattr(self.store, "refresh_from_config", None)
+            if refresh is not None:
+                refresh(current)
             if self._adapter_factory is not None:
                 adapter = self._adapter_factory(self, self._stop_event)
             else:

@@ -434,6 +434,21 @@ class AnkerClientAdapterTest(unittest.TestCase):
 
         asyncio.run(scenario())
 
+    def test_trigger_interval_comes_from_each_adapter_config(self):
+        # Per-iteration config refresh builds a new adapter from each
+        # fresh Config: every adapter must read the cadence from its
+        # OWN config object, with no shared or global state leaking
+        # between adapters. The stale-config fix must not change this.
+        off = AnkerClientAdapter(self._config_with_trigger(0),
+                                 lambda raw: None)
+        fast = AnkerClientAdapter(self._config_with_trigger(1),
+                                  lambda raw: None)
+        default = AnkerClientAdapter(self._config(), lambda raw: None)
+        self.assertEqual(off._trigger_interval(), 0)
+        self.assertEqual(fast._trigger_interval(), 1)
+        self.assertEqual(default._trigger_interval(), 240)
+        self.assertEqual(fast._trigger_timeout(1), 30)
+
     def test_trigger_failure_does_not_kill_stream(self):
         async def scenario():
             orig = _FakeMqttSession.realtime_trigger

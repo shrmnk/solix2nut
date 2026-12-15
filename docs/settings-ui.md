@@ -105,8 +105,13 @@ the app. There is no way back through the page once it is off.
 
 ## Restarting after a save
 
-Saving writes the encrypted store and the `.env` key (below) but
-the running process does **not** hot-reload secrets. Restart:
+Saving writes the encrypted store and the `.env` key (below).
+The poller loop re-reads the encrypted store on every iteration and
+builds its Anker adapter and InfluxDB connection from the fresh
+values, so a save takes effect on the next stream (re)connect
+without a container recreate. A restart is still the full pickup
+for everything else the process holds from startup (API/MCP
+config, non-credential `.env` values). Restart:
 
 - From the page: the post-save notice includes a restart form
   (optional reason + confirmation checkbox) posting to
